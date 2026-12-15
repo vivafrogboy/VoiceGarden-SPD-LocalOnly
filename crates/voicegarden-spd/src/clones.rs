@@ -183,6 +183,7 @@ pub fn clone_voices(cfg: &ModuleConfig) -> Vec<VgVoice> {
         voices.push(VgVoice {
             spd_name: format!("clone-{}#0", clone.name.to_ascii_lowercase()),
             language: clone.language.clone(),
+            list_language: clone.language.clone(),
             variant: String::new(),
             engine_id: "sherpaonnx".into(),
             engine_voice_id: clone.model_id.clone(),

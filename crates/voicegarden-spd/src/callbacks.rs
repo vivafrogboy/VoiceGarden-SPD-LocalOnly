@@ -273,7 +273,7 @@ fn build_c_voices(list: &[VgVoice]) -> *mut *mut SPDVoice {
         for (i, v) in list.iter().enumerate() {
             let voice = libc::malloc(std::mem::size_of::<SPDVoice>()) as *mut SPDVoice;
             (*voice).name = malloc_cstring(&v.spd_name);
-            (*voice).language = malloc_cstring(&v.language);
+            (*voice).language = malloc_cstring(&v.list_language);
             (*voice).variant = malloc_cstring(&v.variant);
             *arr.add(i) = voice;
         }

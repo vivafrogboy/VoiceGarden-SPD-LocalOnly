@@ -15,6 +15,13 @@ pub struct VgVoice {
     pub spd_name: String,
     /// Primary language code ("en", "en-US", ...).
     pub language: String,
+    /// Language tag reported in the voice list (LIST VOICES). Usually the
+    /// same as `language`; for named or numbered speakers of a
+    /// multi-speaker model it carries a BCP 47 private-use suffix
+    /// ("en-US-x-bella") so clients that label voices by language only
+    /// (Firefox on Linux) still show distinct entries. Voice selection
+    /// keeps using `language`.
+    pub list_language: String,
     /// Voice-type variant ("male1", "female1", or "" when unknown).
     pub variant: String,
     /// rust-tts-wrapper engine id ("sherpaonnx", "azure", "edge", ...).
@@ -228,6 +235,49 @@ fn model_dir_sample_rate(model_dir: &Path) -> Option<u32> {
     found
 }
 
+/// The language tag a voice is listed under (see `VgVoice::list_language`).
+///
+/// Single-speaker models keep their plain tag. For multi-speaker models
+/// the speaker is appended as a private-use subtag: its registry name
+/// when there is one (`bella` from Kokoro's `af_bella`, whose `a`/`b`
+/// prefix also gives the region: `a` = US, `b` = GB), otherwise its
+/// number (`s12`). Private-use subtags are 1-8 ASCII letters or digits.
+fn list_language_tag(
+    lang: &str,
+    num_speakers: u32,
+    sid: u32,
+    speaker_name: Option<&str>,
+) -> String {
+    if lang.is_empty() || num_speakers <= 1 {
+        return lang.to_string();
+    }
+    let mut tag = lang.to_string();
+    let mut label = format!("s{sid}");
+    if let Some(name) = speaker_name {
+        let (prefix, rest) = name.split_once('_').unwrap_or((name, ""));
+        let p = prefix.as_bytes();
+        let kokoro = p.len() == 2 && matches!(p[0], b'a' | b'b') && matches!(p[1], b'f' | b'm');
+        if kokoro && lang.eq_ignore_ascii_case("en") {
+            tag.push_str(if p[0] == b'a' { "-US" } else { "-GB" });
+        }
+        let base = if kokoro && !rest.is_empty() {
+            rest
+        } else {
+            name
+        };
+        let cleaned: String = base
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(8)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if !cleaned.is_empty() {
+            label = cleaned;
+        }
+    }
+    format!("{tag}-x-{label}")
+}
+
 /// Build one voice per installed model, driven by the sherpa-onnx
 /// engine (the only local engine supported; the wrapper's floravox
 /// engine is deliberately unsupported until it has a final upstream
@@ -258,11 +308,17 @@ pub fn local_voices(models_dirs: &[std::path::PathBuf], num_threads: i32) -> Vec
             let num_speakers = info.num_speakers.max(1);
             let actual_rate = model_dir_sample_rate(&entry.path()).unwrap_or(info.sample_rate);
             for sid in 0..num_speakers {
-                let display = if num_speakers > 1 {
-                    format!("{} (speaker {sid})", info.name)
-                } else {
-                    info.name.clone()
+                let speaker_name = info
+                    .voice_names
+                    .as_ref()
+                    .and_then(|names| names.get(&sid.to_string()))
+                    .map(String::as_str);
+                let display = match (num_speakers > 1, speaker_name) {
+                    (true, Some(name)) => format!("{} ({name})", info.name),
+                    (true, None) => format!("{} (speaker {sid})", info.name),
+                    (false, _) => info.name.clone(),
                 };
+                let list_language = list_language_tag(&lang, num_speakers, sid, speaker_name);
                 // v1.18 sherpa engine credentials: `modelPath` is the
                 // models root (model ids resolve under it — older
                 // wrappers called this "modelsDir"), plus `modelId` and
@@ -283,6 +339,7 @@ pub fn local_voices(models_dirs: &[std::path::PathBuf], num_threads: i32) -> Vec
                 voices.push(VgVoice {
                     spd_name: format!("{id}#{sid}"),
                     language: lang.clone(),
+                    list_language,
                     variant: String::new(),
                     engine_id: "sherpaonnx".into(),
                     engine_voice_id: id.clone(),
@@ -351,6 +408,23 @@ mod tests {
             .any(|v| v.spd_name == "piper-en_US-lessac-high#0"));
     }
 
+    #[test]
+    fn list_language_tags_name_each_speaker() {
+        assert_eq!(list_language_tag("en", 1, 0, None), "en");
+        assert_eq!(
+            list_language_tag("en", 11, 1, Some("af_bella")),
+            "en-US-x-bella"
+        );
+        assert_eq!(
+            list_language_tag("en", 11, 9, Some("bm_george")),
+            "en-GB-x-george"
+        );
+        assert_eq!(list_language_tag("en", 11, 0, Some("af")), "en-US-x-af");
+        assert_eq!(list_language_tag("de", 3, 2, None), "de-x-s2");
+        assert_eq!(list_language_tag("en", 10, 4, Some("F5")), "en-x-f5");
+        assert_eq!(list_language_tag("", 4, 1, None), "");
+    }
+
     fn fixture_voices() -> Vec<VgVoice> {
         let mk = |spd: &str,
                   engine: &str,
@@ -361,6 +435,7 @@ mod tests {
                   multi: bool| VgVoice {
             spd_name: spd.into(),
             language: lang.into(),
+            list_language: lang.into(),
             variant: String::new(),
             engine_id: engine.into(),
             engine_voice_id: "x".into(),
