@@ -1,0 +1,324 @@
+[package]
+name = "rust-tts-wrapper"
+version = "1.21.0"
+edition = "2021"
+license = "MIT"
+description = "Cross-platform TTS wrapper with C API — mirrors js-tts-wrapper / SwiftTTSWrapper"
+repository = "https://github.com/AACTools/rust-tts-wrapper"
+keywords = ["tts", "text-to-speech", "speech", "accessibility", "assistive-technology"]
+categories = ["accessibility", "api-bindings", "multimedia::audio"]
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[[example]]
+name = "quick-start"
+path = "examples/quick-start.rs"
+
+
+
+
+[[example]]
+name = "word-boundary-demo"
+path = "examples/word-boundary-demo.rs"
+
+[[example]]
+name = "streaming-audio-demo"
+path = "examples/streaming-audio-demo.rs"
+
+[[example]]
+name = "advanced-features-demo"
+path = "examples/advanced-features-demo.rs"
+
+[[example]]
+name = "simple-test"
+path = "examples/simple-test.rs"
+
+[[example]]
+name = "voice-clone"
+path = "examples/voice-clone.rs"
+required-features = ["cloning"]
+
+[[example]]
+name = "sherpa2-smoke"
+path = "examples/sherpa2_smoke.rs"
+required-features = ["sherpaonnx"]
+
+[features]
+# sapi removed from defaults (issue #57): the build.rs assert makes
+# default-feature builds panic on macOS/Linux. Windows consumers add
+# --features sapi explicitly; the module is already dual-gated
+# (feature + target_os).
+default = ["system", "cloud", "sherpaonnx", "display_names"]
+system = ["speech-dispatcher"]
+# Native eSpeak. Distribute builds with this feature under GPL-3.0-or-later.
+espeak-ng = ["dep:espeak-ng"]
+# Undocumented Google Translate consumer endpoint.
+googletrans = ["cloud"]
+# cloud-core: the pure provider shapes shared by native + wasm (config,
+# sigv4, request builders, response parsers) — no HTTP stack
+cloud-core = ["dep:base64", "speechmarkdown", "dep:sha2"]
+cloud = ["cloud-core", "reqwest", "tungstenite", "uuid", "url", "symphonia"]
+# pocket-tts with REAL word timings: our own streaming loop over the tapped
+# Kyutai ONNX graphs (attention = the model's own alignment)
+pocket-timing = ["dep:ort", "dep:hound", "dep:floravox-ssml", "speechmarkdown", "ssml-expand"]
+# Word-level forced alignment (#109): the MMS wav2vec2-CTC aligner via
+# ort + the pure Viterbi core in word_aligner.rs. Model weights are
+# CC-BY-NC 4.0 (an optional, separately-fetched artifact).
+word-align = ["dep:ort", "dep:hound", "dep:unicode-normalization"]
+# ByT5 P2G respeller shares the ort machinery (encoder + decoder sessions)
+byt5-p2g = ["dep:ort"]
+# SSML <phoneme> → P2G transform middleware
+ssml-phoneme = ["byt5-p2g", "ssml-expand"]
+# Phonon TTS (gradium-ai/xn-ptts, pure-Rust runtime on xn): the lightest
+# engine we ship. Code MIT OR Apache-2.0; the English 31m model is
+# Apache-2.0, the 15-language 40m models are CC-BY-NC 4.0 (user-supplied
+# artifacts) and voices carry their own terms — see docs/engines.md.
+phonon = [
+  "dep:ptts",
+  # the model installer (#102/#180): shared machinery + HF downloads
+  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+]
+
+# wrapper-level <say-as> expansion (characters/cardinal/ordinal/date/
+# time/currency/telephone -> spoken words) for engines without native
+# SSML semantics: pocket, qwen3-local
+ssml-expand = ["dep:floravox-ssml"]
+
+# OmniVoice offline engine (ServeurpersoCom/omnivoice.cpp C ABI):
+# 600+ languages, voice cloning, voice design, GGUF models.
+# Requires the omnivoice.cpp shared library; see VOICE_CLONING_PLAN.md
+# for build + model setup and the critical --duration finding.
+omnivoice-local = [
+  "dep:hound",
+  "ssml-expand",
+  # the model installer (#102 Phase 2): shared machinery + registry rows
+  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+  "dep:sherpa-onnx-models",
+]
+# #139: in-process playback (cpal) for the sherpa local-play path on
+# LINUX. Opt-in: cpal's ALSA backend needs libasound2-dev at build
+# time, and sherpaonnx is a default feature — the subprocess
+# fallback stays for builds without this. On macOS the feature is
+# inert (bytes + AVAudioPlayer is the supported route).
+speaker = ["dep:cpal", "sherpaonnx"]
+sherpaonnx = ["sherpa-onnx", "dep:sherpa-onnx-models", "dep:unicode-normalization",
+    # #120: in-process WASAPI playback on Windows (the windows crate
+    # is target-gated — resolves to nothing elsewhere)
+    "windows",
+    # the model installer (#102): HTTP with resume, archives, checksums,
+    # disk preflight — same client family as voicegarden-lexicons (ureq)
+    "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2"]
+# German Piper G2P uses the same FST crate version as VoiceGarden's
+# bundle loader. Its ONNX feature is disabled for Sherpa builds.
+sherpa-g2p = ["dep:voicegarden-lexicons", "dep:floravox-g2p-fst"]
+# floravox offline engine (piper/MMS/Matcha/Kokoro ONNX voices): native
+# SSML (<break>/<prosody rate>/<mark>/<phoneme>/<sub>, byte-exact spans)
+# with measured word timings on duration-patched voices, a student-tier
+# sidecar (<voice>.student) for the rest, and proportional estimates as
+# the final fallback. floravox-g2p is already in the graph via
+# floravox-core's default features; the direct dep names MisakiG2p for
+# the engine's phonemizer. misaki/uroman ride in via floravox-core's
+# own defaults.
+floravox = [
+  "dep:floravox-core",
+  "dep:floravox-g2p",
+  "floravox-g2p/onnx",
+  "speechmarkdown",
+  # the model installer (#102): the floravox source installs through
+  # the same shared machinery as sherpa; the embedded registry crate
+  # is shared with sherpaonnx (the floravox-student + patched rows)
+  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+  "dep:sherpa-onnx-models",
+]
+# Lexicon + Phonetisaurus G2P chains for non-English phoneme voices, plus
+# the `lang` credential that auto-fetches published bundles
+# (gruut-derived lexicons + trained WFSTs, ~13 languages). Runtime fetch
+# only — the build itself stays offline.
+floravox-lexicons = ["floravox", "dep:voicegarden-lexicons"]
+tungstenite = ["dep:tungstenite"]
+uuid = ["dep:uuid"]
+url = ["dep:url"]
+# SpeechMarkdown → SSML preprocessing. Auto-enabled by every engine that
+# can consume SSML (cloud, sapi, avsynth). Turn it off explicitly with
+# `--no-default-features --features ...` if you want a smaller binary.
+speechmarkdown = ["dep:speechmarkdown-rust"]
+avsynth = ["speechmarkdown"]
+sapi = ["windows", "speechmarkdown"]
+# Human-readable locale display names (e.g. "Afrikaans (South Africa)" from
+# "af-ZA") via ICU4X. Used by all voice mappers so consumers get consistent
+# names regardless of engine.
+display_names = ["dep:icu_displaynames", "dep:icu_locid"]
+# Local Qwen3-TTS via qwen3-tts.cpp (GGML). The C++ library is NOT
+# vendored: set QWEN3_TTS_LIB to the directory containing the built
+# libqwen3tts_shared + headers (see scripts/build-qwen3-local.sh, which
+# clones and builds predict-woo/qwen3-tts.cpp). Opt-in like
+# speech-dispatcher: enabling the feature without the lib fails the
+# build with instructions.
+qwen3-local = [
+  "dep:base64",
+  "ssml-expand",
+  # the model installer (#102/#180): adopt + catalogue machinery
+  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+]
+# Voice cloning: VoiceIdentity/VoiceCloning trait, LJSpeech corpus, Apple
+# Personal Voice export import, and enrollment clients for the instant
+# cloners (Qwen voice-enrollment, ElevenLabs IVC). Needs cloud (HTTP +
+# symphonia) plus zip archive reading; symphonia gains caf+alac for the
+# Personal Voice CAF/ALAC recordings.
+cloning = [
+  "cloud",
+  "dep:zip",
+  "symphonia/caf",
+  "symphonia/alac",
+  "reqwest/multipart",
+]
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+# Pin upstream PR #53 until its sample-accurate word events are released.
+espeak-ng = { git = "https://github.com/willwade/espeak-ng-rs.git", rev = "33c168719b42fdd0e554939ec51f32b43138bc57", default-features = false, optional = true }
+
+[dependencies]
+reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls"], default-features = false, optional = true }
+# Voice cloning: reading Personal Voice export archives (TrainingData/*.caf).
+zip = { version = "8", default-features = false, features = ["deflate"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"  # non-optional: factory parse_credentials needs it (#58)
+# Exact pin: the i686-windows publish job links a prebuilt static lib
+# downloaded from the k2-fsa release of THIS version (see publish.yml
+# "Download sherpa-onnx x86 prebuilt"). A minor drift (crate 1.13.4 with
+# sys 1.13.5 doesn't even compile, and a newer crate references C-API
+# symbols an older prebuilt lib lacks → LNK2019). Bump both together.
+sherpa-onnx = { version = "=2.0.1", optional = true }
+# rc.14: Session::builder(&Environment) — pocket passes a stored env.
+# Exact pin: prerelease-caret floats within 2.0.0-rc.*, and rc releases
+# have twice changed the builder signature; re-verify on bumps.
+# api-22: opts INTO the EpSelectionPolicy API surface. ort rc.14+'s
+# SessionBuilder sets EpSelectionPolicy=MaxEfficiency under api-22+,
+# which on macOS delegates into CoreML/BNNS and crashes (floravox#17).
+# Pocket sessions therefore pin PreferCPU explicitly (pocket/model.rs).
+# Deterministic either way: without api-22 the policy is never set, but
+# any future feature unification (e.g. floravox-core's api-27) would
+# flip it on silently -- so we opt in and pin.
+ort = { version = "=2.0.0-rc.14", optional = true, default-features = false, features = ["std", "download-binaries", "ndarray", "tls-native", "api-22"] }
+# Phonon TTS runtime (#175): pure Rust on the xn tensor runtime. `hf`
+# is the Hugging Face JSON tokenizer the checkpoints ship; no `hub`
+# (the model is a user-supplied local folder).
+ptts = { version = "0.8", optional = true, default-features = false, features = ["hf"] }
+hound = { version = "3", optional = true }
+floravox-ssml = { version = "0.8.8", optional = true }
+# The model registry as typed data (canonical: AACTools/sherpa-onnx-tts-models).
+sherpa-onnx-models = { version = "1.5", optional = true }
+# floravox: event-driven SSML synthesis (piper/MMS VITS, Matcha, Kokoro)
+# with measured word timings. Default features (onnx, misaki, uroman)
+# are intentional: misaki is the only TokenPhonemizer available at this
+# dependency set, uroman powers the CharFrontend for MMS voices.
+floravox-core = { version = "=0.8.8", optional = true }
+# Exact pin: MisakiG2p implements a floravox-core trait — a drifted
+# patch pair breaks the build (same reasoning as sherpa-onnx-sys above).
+floravox-g2p = { version = "=0.8.8", optional = true, default-features = false }
+# default features deliberately ON (misaki): floravox-g2p's lib.rs
+# declares `pub mod misaki;` UNGATED while misaki-rs is optional, so
+# a default-features=false build cannot compile. This alias only ever
+# built because voicegarden-lexicons ≤0.3.0's default-on dependency
+# on floravox-g2p 0.6.x unified the feature on for our 0.6.1 instance;
+# voicegarden-lexicons 0.3.1 moved to floravox-g2p 0.8.x and left this
+# instance bare (#112 follow-up). Drop this when floravox-g2p gates
+# the module.
+floravox-g2p-fst = { package = "floravox-g2p", version = "=0.6.1", optional = true, features = [
+    "misaki",
+] }
+voicegarden-lexicons = { version = "0.3.2", optional = true, default-features = false }
+# NOTE: sherpa-onnx is pinned =2.0.1 and that crate itself pins
+# sherpa-onnx-sys =2.0.1 — an explicit sys dep here would be inert
+# (nothing enabled it) and redundant; drift is impossible through the
+# main pin.
+base64 = { version = "0.23", optional = true }
+speechmarkdown-rust = { version = "0.5.2", optional = true }
+anyhow = "1"
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"], optional = true }
+uuid = { version = "1.23.2", features = ["v4"], optional = true }
+url = { version = "2.5.8", optional = true }
+# sherpa lexicon generation: NFC/NFD for the vocabulary-driven phone
+# ladder (ã/ä/ü precomposed-vowel handling). Already in the tree via
+# transitive deps; direct so the ladder owns its normalization.
+unicode-normalization = { version = "0.1", optional = true }
+# MP3 → PCM16 decode so cloud engines deliver uniform PCM like the local ones.
+# Pure-Rust symphonia (mp3 codec only) — avoids the C/minimp3 SIMD portability
+# issue that breaks cross-builds to aarch64-pc-windows-msvc.
+# "wav" + "pcm" decode the Gemini Interactions API's base64 audio/wav blocks.
+# "caf" + "alac" (via the `cloning` feature) decode Apple Personal Voice
+# export recordings (Core Audio Format, Apple Lossless).
+symphonia = { version = "0.5", optional = true, default-features = false, features = ["mp3", "wav", "pcm"] }
+# SHA-256 for the Edge (Read Aloud) Sec-MS-GEC auth token.
+sha2 = { version = "0.11", optional = true }
+# model installer (#102): ureq matches the voicegarden-lexicons client;
+# bzip2-rs is pure-Rust (no C toolchain burden on mobile cross-builds);
+# fs2 supplies cross-platform available-space
+ureq = { version = "2", optional = true, default-features = false, features = ["tls"] }
+tar = { version = "0.4", optional = true }
+bzip2-rs = { version = "0.1", optional = true }
+flate2 = { version = "1", optional = true }
+fs2 = { version = "0.4", optional = true }
+# Locale display names via ICU4X (compiled_data bundles the name table).
+icu_displaynames = { version = "0.11", optional = true, features = ["compiled_data"] }
+icu_locid = { version = "1.4", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_Media_Speech", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole", "Win32_Globalization"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# cpal (#139): the `speaker` feature's in-process playback backend —
+# LINUX ONLY by design (Dasher-Apple review: macOS routes through
+# AVFoundation bytes, not a cached audio stream). Needs
+# libasound2-dev at build time; optional so default builds stay
+# header-free.
+cpal = { version = "0.18", optional = true }
+# speech-dispatcher is the Linux system TTS daemon; the crate's bindgen step
+# requires libclang and the daemon isn't available on Windows/macOS, so it is
+# gated to Linux.
+speech-dispatcher = { version = "0.16", optional = true }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
+[build-dependencies]
+cbindgen = "0.29"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+cargo = "warn"
+
+[[example]]
+name = "lexicon-convert"
+path = "examples/lexicon_convert.rs"
+required-features = ["sherpaonnx"]
+
+[[example]]
+name = "sherpa-g2p-probe"
+path = "examples/sherpa_g2p_probe.rs"
+required-features = ["sherpaonnx", "sherpa-g2p"]
+
+[[example]]
+name = "sherpa-g2p-bakeoff"
+path = "examples/sherpa_g2p_bakeoff.rs"
+required-features = ["sherpaonnx", "sherpa-g2p"]
+
+[[example]]
+name = "kokoro-ab"
+path = "examples/kokoro_ab.rs"
+required-features = ["sherpaonnx"]
+
+[[example]]
+name = "sherpa-debug"
+path = "examples/sherpa_debug.rs"
+required-features = ["sherpaonnx"]
