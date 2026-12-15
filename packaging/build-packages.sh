@@ -25,6 +25,9 @@ BIN_DIR="$1"; VERSION="$2"; DEB_ARCH="$3"; RPM_ARCH="$4"; TRIPLET="$5"; OUT_DIR=
 CONF="$BIN_DIR/voicegarden-spd.conf"
 [ -f "$CONF" ] || CONF="$(dirname "$0")/../config/voicegarden-spd.conf"
 [ -f "$CONF" ] || { echo "sample config not found" >&2; exit 1; }
+# nfpm rejects paths containing "..": hand it absolute paths.
+BIN_DIR="$(cd "$BIN_DIR" && pwd)"
+CONF="$(cd "$(dirname "$CONF")" && pwd)/$(basename "$CONF")"
 
 mkdir -p "$OUT_DIR"
 
