@@ -20,7 +20,7 @@ sherpa-onnx-models = "1.5"
 version = "0.5.1"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/vivafrogboy/VoiceGarden-SPD"
+repository = "https://github.com/vivafrogboy/VoiceGarden-SPD-LocalOnly"
 authors = ["will wade <willwade@gmail.com>"]
 
 [profile.release]

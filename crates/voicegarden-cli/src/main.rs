@@ -21,7 +21,7 @@ use voicegarden_spd::installer;
 
 const USAGE_FOOTER: &str = "\
 Local-only build: no cloud engines; this tool has no network access.
-Full docs: https://github.com/vivafrogboy/VoiceGarden-SPD";
+Full docs: https://github.com/vivafrogboy/VoiceGarden-SPD-LocalOnly";
 
 #[derive(Parser)]
 #[command(

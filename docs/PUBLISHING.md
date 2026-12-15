@@ -16,7 +16,7 @@ Per release, for **x86_64 and aarch64**:
   auto-detects the module; nothing runs as root at install time)
 - `SHA256SUMS` for every artifact
 - a signed build-provenance attestation for every artifact; check one with
-  `gh attestation verify <file> -R vivafrogboy/VoiceGarden-SPD`
+  `gh attestation verify <file> -R vivafrogboy/VoiceGarden-SPD-LocalOnly`
 
 The build verifies its downloaded inputs first: the prebuilt sherpa-onnx /
 ONNX Runtime static libraries (`scripts/fetch-sherpa-libs.sh`) and the nfpm

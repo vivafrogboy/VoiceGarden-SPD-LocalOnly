@@ -68,7 +68,7 @@ make_yaml() {
         echo "priority: optional"
         echo "maintainer: vivafrogboy (local-only fork of VoiceGarden-SPD by will wade)"
         echo "vendor: VoiceGarden-SPD local-only fork"
-        echo "homepage: https://github.com/vivafrogboy/VoiceGarden-SPD"
+        echo "homepage: https://github.com/vivafrogboy/VoiceGarden-SPD-LocalOnly"
         echo "license: MIT"
         echo "description: |"
         echo "  Speech-dispatcher output module exposing local sherpa-onnx voices"

@@ -48,7 +48,7 @@ Each release of this fork publishes, for x86_64 and aarch64, a tarball, a `.deb`
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
-gh attestation verify voicegarden-spd-*.rpm -R vivafrogboy/VoiceGarden-SPD   # optional, needs the gh CLI
+gh attestation verify voicegarden-spd-*.rpm -R vivafrogboy/VoiceGarden-SPD-LocalOnly   # optional, needs the gh CLI
 sudo dnf install ./voicegarden-spd-*.x86_64.rpm      # Fedora / openSUSE
 sudo apt install ./voicegarden-spd_*_amd64.deb       # Debian / Ubuntu
 ```
@@ -76,8 +76,8 @@ Installs to `~/.local/libexec/speech-dispatcher-modules/sd_voicegarden-spd` and 
 Requires a C compiler (vendored protocol sources) and Rust ≥ 1.75. Fetch the prebuilt sherpa-onnx libraries through the checksum-verifying script, so the build never uses an unchecked download:
 
 ```bash
-git clone https://github.com/vivafrogboy/VoiceGarden-SPD
-cd VoiceGarden-SPD
+git clone https://github.com/vivafrogboy/VoiceGarden-SPD-LocalOnly
+cd VoiceGarden-SPD-LocalOnly
 export SHERPA_ONNX_ARCHIVE_DIR="$(scripts/fetch-sherpa-libs.sh)"
 cargo build --release --locked
 ./target/release/voicegarden-spd install           # installs + registers user-locally
