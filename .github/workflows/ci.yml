@@ -76,7 +76,7 @@ jobs:
     steps:
       # No libssl-dev: the local-only build links no TLS/HTTP library.
       - run: apt-get update && apt-get install -y --no-install-recommends
-             ca-certificates curl bzip2 build-essential pkg-config
+             ca-certificates curl bzip2 build-essential pkg-config procps
              speech-dispatcher speech-dispatcher-audio-plugins
              pulseaudio pulseaudio-utils git
 
@@ -189,6 +189,7 @@ jobs:
           # Local-only sandbox: the running module must carry a seccomp
           # filter (Seccomp: 2 = filter mode).
           PID=$(pgrep -f sd_voicegarden-spd | head -n1)
+          [ -n "$PID" ] || { echo "module process not found" >&2; exit 1; }
           grep -E '^Seccomp:\s+2$' "/proc/$PID/status"
 
       - name: Bench (informational — cold vs warm synthesis)
