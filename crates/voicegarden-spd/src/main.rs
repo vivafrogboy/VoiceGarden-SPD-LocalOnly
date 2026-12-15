@@ -11,8 +11,17 @@ use std::os::raw::c_char;
 
 use voicegarden_spd::callbacks;
 use voicegarden_spd::glue::{self, STDIN_FILENO};
+use voicegarden_spd::sandbox;
 
 fn main() {
+    // Local-only build: before doing anything else, make network access
+    // impossible for this process and everything it spawns. Refuse to run
+    // rather than run unprotected.
+    if let Err(e) = sandbox::deny_network() {
+        eprintln!("voicegarden-spd: refusing to start: {e}");
+        std::process::exit(4);
+    }
+
     let configfile: Option<std::ffi::CString> = std::env::args_os()
         .nth(1)
         .and_then(|a| std::ffi::CString::new(a.into_string().ok()?).ok());
@@ -23,6 +32,18 @@ fn main() {
     if ret != 0 {
         callbacks::module_close();
         std::process::exit(1);
+    }
+
+    // Filesystem sandbox: read-only everywhere except the model
+    // directories. Done here, on the main thread, after the config is
+    // known and before any worker thread or model is loaded.
+    match sandbox::restrict_filesystem(&callbacks::writable_dirs()) {
+        Ok(sandbox::FsSandbox::Full) => {}
+        Ok(level) => eprintln!(
+            "voicegarden-spd: Landlock filesystem sandbox {level:?} on this kernel \
+             (network stays blocked by seccomp)"
+        ),
+        Err(e) => eprintln!("voicegarden-spd: Landlock unavailable: {e} (network stays blocked)"),
     }
 
     // Wait for the server's INIT line. module_readline owns the input

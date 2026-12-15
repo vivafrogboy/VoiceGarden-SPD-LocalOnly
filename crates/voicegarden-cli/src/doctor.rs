@@ -43,6 +43,14 @@ fn doctor_impl() -> Result<(), String> {
     println!();
     let mut d = Doctor { failures: 0 };
 
+    // 0. local-only sandbox (installed by main before any command runs)
+    d.check(
+        !voicegarden_spd::sandbox::network_reachable(),
+        "network sandbox",
+        "IPv4/IPv6 sockets are blocked for this process (seccomp)",
+        "IPv4/IPv6 sockets are NOT blocked — the seccomp filter is missing",
+    );
+
     // 1. speech-dispatcher version
     // ("speech-dispatcher 0.12.1" — first line of --version stdout)
     let sd_version = std::process::Command::new("speech-dispatcher")
@@ -161,17 +169,11 @@ fn doctor_impl() -> Result<(), String> {
         .iter()
         .filter(|v| v.source() == Source::Local)
         .count();
-    let cloud = voices.len() - local;
     d.info(
         "voices",
         &format!(
-            "{local} local ({}), {cloud} cloud{}",
-            cfg.models_dir.display(),
-            if cloud == 0 {
-                " (run `engine add <engine>` or `refresh` for cloud voices)"
-            } else {
-                ""
-            }
+            "{local} local ({}); cloud engines are not part of this build",
+            cfg.models_dir.display()
         ),
     );
     if voices.is_empty() {
@@ -179,7 +181,7 @@ fn doctor_impl() -> Result<(), String> {
             false,
             "voice availability",
             "",
-            "no voices at all — put a local model under the models dir (see `model find`), or run `engine add <engine>`",
+            "no voices at all — put a local model under the models dir (see `model find` and `model install`)",
         );
     } else {
         doctor_check_models(&mut d, &cfg);

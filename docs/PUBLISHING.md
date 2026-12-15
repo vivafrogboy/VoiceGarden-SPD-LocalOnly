@@ -11,29 +11,28 @@ git tag vX.Y.Z && git push --tags
 ```
 
 Per release, for **x86_64 and aarch64**:
-- tarball (module + refresh + CLI + config + install.sh) with a stable `latest-<arch>` alias
-- `.deb` (postinst registers in `/etc/speech-dispatcher/speechd.conf`, warns on speechd < 0.12; prerm unregisters)
-- `.rpm` (same scripts)
-- install.sh (one-liner; prefers the native package, falls back to user-local)
+- tarball (module + CLI + sample config)
+- `.deb` and `.rpm` with **no install/remove scriptlets** (speech-dispatcher
+  auto-detects the module; nothing runs as root at install time)
+- `SHA256SUMS` for every artifact
+- a signed build-provenance attestation for every artifact; check one with
+  `gh attestation verify <file> -R vivafrogboy/VoiceGarden-SPD`
+
+The build verifies its downloaded inputs first: the prebuilt sherpa-onnx /
+ONNX Runtime static libraries (`scripts/fetch-sherpa-libs.sh`) and the nfpm
+packager (`packaging/build-packages.sh`) are checked against pinned sha256
+hashes, `cargo build --locked` uses exactly what `Cargo.lock` records, and
+every third-party GitHub Action is pinned to a commit SHA. When bumping any
+of these, update the pinned hash or SHA in the same commit.
 
 A package smoke job installs the freshly built `.deb` on a clean runner
 and speaks a real Piper model through a real speech-dispatcher before
 the release publishes.
 
-## AUR (manual, after each release)
+## AUR
 
-`packaging/aur/voicegarden-spd-bin/PKGBUILD` — release tarball.
-`packaging/aur/voicegarden-spd-git/PKGBUILD` — builds from git main.
-
-```bash
-# one-time setup: clone the AUR over ssh
-git clone ssh://aur@aur.archlinux.org/voicegarden-spd-bin.git
-cd voicegarden-spd-bin
-cp /path/to/VoiceGarden-SPD/packaging/aur/voicegarden-spd-bin/PKGBUILD .
-updpkgsums          # fill in the real sha256 per arch
-makepkg --printsrcinfo > .SRCINFO
-git add PKGBUILD .SRCINFO && git commit -m "vX.Y.Z" && git push
-```
+The upstream AUR packages install the upstream (cloud-capable) release
+and are not maintained in this local-only fork.
 
 ## Not packaged here (and why)
 

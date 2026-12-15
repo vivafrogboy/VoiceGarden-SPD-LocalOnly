@@ -1,5 +1,9 @@
 //! `voicegarden-spd model …` — search the full sherpa-onnx registry
-//! (all 1300+ models, including ones not installed), and install models.
+//! (all 1300+ models, including ones not installed), and install models
+//! from archives the user downloaded and the registry's sha256 verifies.
+//!
+//! Local-only build: nothing here touches the network. `model install
+//! <id>` without `--archive` prints the download and checksum commands.
 
 use clap::Subcommand;
 use sherpa_onnx_models::ModelInfo;
@@ -26,11 +30,16 @@ pub enum ModelCmd {
         #[arg(long, default_value_t = 25)]
         limit: usize,
     },
-    /// Download + install a model from the registry
+    /// Install a registry model from a downloaded archive (sha256-checked).
+    /// Without --archive, print the commands to download and verify it.
     #[command(alias = "download")]
     Install {
         /// Model id from `model find` (e.g. "coqui-en-ljspeech")
         model_id: String,
+        /// The model archive you downloaded; installed only if its
+        /// sha256 matches the registry
+        #[arg(long, value_name = "FILE")]
+        archive: Option<std::path::PathBuf>,
     },
 }
 
@@ -49,11 +58,53 @@ pub fn run(cmd: ModelCmd) -> Result<(), String> {
             multilingual,
             limit,
         ),
-        ModelCmd::Install { model_id } => install(&model_id),
+        ModelCmd::Install { model_id, archive } => install(&model_id, archive.as_deref()),
     }
 }
 
-fn install(model_id: &str) -> Result<(), String> {
+/// Print shell commands that download a registry model's archive and
+/// verify it against the registry's sha256, then install it offline.
+fn print_download_recipe(model_id: &str, model: &ModelInfo) {
+    let file = model.url.rsplit('/').next().unwrap_or("model.tar.bz2");
+    println!(
+        "# {model_id}: {:.0} MB, licence {}",
+        model.filesize_mb, model.license
+    );
+    println!("# This tool has no network access. Download and verify the archive yourself:");
+    println!("curl -fL -o {file} '{}'", model.url);
+    match model.sha256.as_deref() {
+        Some(sha) => {
+            println!("echo '{sha}  {file}' | sha256sum -c -");
+            println!("voicegarden-spd model install {model_id} --archive {file}");
+        }
+        None => println!(
+            "# The registry has no sha256 for this model, so `model install` will refuse it."
+        ),
+    }
+}
+
+/// SHA-256 of a local file, via coreutils `sha256sum`.
+fn sha256_file(path: &std::path::Path) -> Result<String, String> {
+    let out = std::process::Command::new("sha256sum")
+        .arg("--")
+        .arg(path)
+        .output()
+        .map_err(|e| format!("could not run sha256sum: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "sha256sum failed for {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .next()
+        .map(str::to_string)
+        .ok_or_else(|| "sha256sum printed nothing".to_string())
+}
+
+fn install(model_id: &str, archive: Option<&std::path::Path>) -> Result<(), String> {
     let st = Style::new();
 
     let model = sherpa_onnx_models::models()
@@ -117,25 +168,33 @@ fn install(model_id: &str) -> Result<(), String> {
         return Ok(());
     }
 
+    // Local-only build: this tool never downloads anything. Without an
+    // archive, print a download recipe the user can run and check;
+    // with one, verify it against the registry's sha256 before extracting.
+    let Some(archive) = archive else {
+        print_download_recipe(model_id, model);
+        return Ok(());
+    };
+    let expected = model.sha256.as_deref().ok_or_else(|| {
+        format!(
+            "registry entry '{model_id}' has no sha256, so the archive cannot be \
+             verified; refusing to install it"
+        )
+    })?;
+    let actual = sha256_file(archive)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(format!(
+            "checksum mismatch for {}: expected {expected}, got {actual} — not installing",
+            archive.display()
+        ));
+    }
+    eprintln!("{}sha256 verified ({expected})", st.green("✓ "));
+
     std::fs::create_dir_all(&target)
         .map_err(|e| format!("could not create {target}: {e}", target = target.display()))?;
 
+    // Auto-detect compression from the registry URL's extension
     let url = &model.url;
-    let size_mb = model.filesize_mb;
-    eprintln!(
-        "{}Downloading {model_id} ({size_mb:.0} MB) from {url}…",
-        st.dim("↓ ")
-    );
-
-    // Pipe curl -> tar for streaming download + extract
-    let curl = std::process::Command::new("curl")
-        .args(["-fsSL", url])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()
-        .map_err(|e| format!("could not run curl: {e}"))?;
-
-    // Auto-detect compression from URL extension
     let tar_flags = if url.ends_with(".bz2") {
         "-xjf"
     } else if url.ends_with(".xz") {
@@ -143,20 +202,16 @@ fn install(model_id: &str) -> Result<(), String> {
     } else {
         "-xzf"
     };
-    let tar = std::process::Command::new("tar")
-        .args([tar_flags, "-", "-C", &target.to_string_lossy()])
-        .stdin(curl.stdout.unwrap())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()
+    let status = std::process::Command::new("tar")
+        .arg(tar_flags)
+        .arg(archive)
+        .arg("-C")
+        .arg(&target)
+        .status()
         .map_err(|e| format!("could not run tar: {e}"))?;
-
-    let output = tar
-        .wait_with_output()
-        .map_err(|e| format!("tar failed: {e}"))?;
-    if !output.status.success() {
+    if !status.success() {
         let _ = std::fs::remove_dir_all(&target);
-        return Err(format!("extraction failed (tar exit {})", output.status));
+        return Err(format!("extraction failed (tar exit {status})"));
     }
 
     // Flatten single nested directory (sherpa-onnx archives often
@@ -197,22 +252,11 @@ fn install(model_id: &str) -> Result<(), String> {
                 "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder/{vocoder_name}"
             );
             eprintln!(
-                "{}Downloading vocoder {vocoder_name} from {vocoder_url}…",
-                st.dim("↓ ")
+                "{}Matcha models need a vocoder, and this tool does not download.\n  \
+                 Fetch {vocoder_url}\n  check it, and place it at {}",
+                st.yellow("⚠ "),
+                vocoder_path.display()
             );
-            let status = std::process::Command::new("curl")
-                .args(["-fsSL", "-o", &vocoder_path.to_string_lossy(), &vocoder_url])
-                .stdout(std::process::Stdio::inherit())
-                .stderr(std::process::Stdio::inherit())
-                .status()
-                .map_err(|e| format!("could not run curl: {e}"))?;
-            if !status.success() {
-                eprintln!(
-                    "{}  Matcha models need a hifigan/vocos vocoder.\n  Place one at {} to enable this voice.",
-                    st.yellow("⚠ "),
-                    vocoder_path.display()
-                );
-            }
         }
     }
 
@@ -225,22 +269,11 @@ fn install(model_id: &str) -> Result<(), String> {
             let vocoder_url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos_24khz.onnx";
             if !vocoder_path.exists() {
                 eprintln!(
-                    "{}Downloading vocoder vocos_24khz.onnx from {vocoder_url}…",
-                    st.dim("↓ ")
+                    "{}Zipvoice models need the vocos_24khz.onnx vocoder, and this tool \
+                     does not download.\n  Fetch {vocoder_url}\n  check it, and place it at {}",
+                    st.yellow("⚠ "),
+                    vocoder_path.display()
                 );
-                let status = std::process::Command::new("curl")
-                    .args(["-fsSL", "-o", &vocoder_path.to_string_lossy(), vocoder_url])
-                    .stdout(std::process::Stdio::inherit())
-                    .stderr(std::process::Stdio::inherit())
-                    .status()
-                    .map_err(|e| format!("could not run curl: {e}"))?;
-                if !status.success() {
-                    eprintln!(
-                        "{}  Zipvoice models need the vocos_24khz.onnx vocoder.\n  Place one at {} to enable this voice.",
-                        st.yellow("⚠ "),
-                        vocoder_path.display()
-                    );
-                }
             }
         }
     }

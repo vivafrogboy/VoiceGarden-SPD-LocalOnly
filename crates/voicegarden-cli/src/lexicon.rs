@@ -8,8 +8,11 @@
 //! gruut lexicon + p2p pairs) and other languages via the
 //! `lexiconCompat` conversion of their language bundle. Bundles live
 //! under `~/.voicegarden/lexicons/<key>/` — the same location
-//! rust-tts-wrapper discovers them in. The module never fetches
-//! anything; provisioning happens here, in the CLI.
+//! rust-tts-wrapper discovers them in.
+//!
+//! Local-only build: neither the module nor this CLI fetches anything.
+//! `lexicon install` prints download commands pinned to one release tag
+//! (not "latest"), with a sha256 check where one is known.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -19,14 +22,22 @@ use clap::Subcommand;
 use voicegarden_spd::config::ModuleConfig;
 use voicegarden_spd::voices::{merged_voices, Source};
 
+/// Pinned release of the lexicon bundles (never "latest").
 const BUNDLE_BASE: &str =
-    "https://github.com/AACTools/voicegarden-lexicons/releases/latest/download";
+    "https://github.com/AACTools/voicegarden-lexicons/releases/download/v0.7.0";
+
+/// sha256 of bundles verified for the pinned release (recorded
+/// 2026-12-15). Bundles not listed here have no recorded checksum.
+const KNOWN_SHA256: &[(&str, &str)] = &[(
+    "eng-US",
+    "39a8bb89b073fc2ce6c232431cc61cfb04ff61a65f3038b0f3ae0b0fbc172739",
+)];
 
 #[derive(Subcommand)]
 pub enum LexiconCmd {
     /// Show which bundles the installed models need, and what is cached
     List,
-    /// Download the lexicon bundles the installed models need (network)
+    /// Print commands to download + verify the bundles the installed models need
     Install {
         /// Install only these bundle keys (default: everything the
         /// installed models need, plus eng-US)
@@ -133,21 +144,21 @@ fn install(requested: Vec<String>, cfg: &ModuleConfig) -> ExitCode {
             .collect()
     };
 
-    let mut failed = 0usize;
     for key in &todo {
         let target = cache_dir().join(key);
         if bundle_cached(key) {
-            println!("  {key}: already cached ({})", target.display());
+            println!("# {key}: already cached ({})", target.display());
             continue;
         }
-        let url = format!("{BUNDLE_BASE}/{key}.tar.gz");
-        println!("  {key}: downloading {url}");
-        if let Err(e) = install_bundle(&target, &url) {
-            println!("  {key}: FAILED: {e}");
-            failed += 1;
-            continue;
+        let file = format!("{key}.tar.gz");
+        println!("# {key}");
+        println!("curl -fL -o {file} '{BUNDLE_BASE}/{file}'");
+        match KNOWN_SHA256.iter().find(|(k, _)| k == key) {
+            Some((_, sha)) => println!("echo '{sha}  {file}' | sha256sum -c -"),
+            None => println!("# (no recorded sha256 for {key}: check it before extracting)"),
         }
-        println!("  {key}: provisioned at {}", target.display());
+        println!("mkdir -p '{}'", target.display());
+        println!("tar -xzf {file} -C '{}'", target.display());
     }
     if todo.is_empty() {
         println!("nothing to do — all needed bundles are cached");
@@ -157,37 +168,5 @@ fn install(requested: Vec<String>, cfg: &ModuleConfig) -> ExitCode {
         println!("  note: no language bundle for: {}", no_bundle.join(", "));
         println!("  those models must ship their own phonetic front-end (doctor checks)");
     }
-    if failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
-}
-
-fn install_bundle(target: &std::path::Path, url: &str) -> Result<(), String> {
-    std::fs::create_dir_all(target).map_err(|e| format!("mkdir {}: {e}", target.display()))?;
-    // The archives are flat (lexicon.txt, *.tsv, …) — extract in place.
-    let tar = std::process::Command::new("curl")
-        .args(["-fsSL", url])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()
-        .map_err(|e| format!("could not run curl: {e}"))?;
-    let child = tar
-        .stdout
-        .ok_or_else(|| "curl produced no pipe".to_string())?;
-    let status = std::process::Command::new("tar")
-        .args(["-xz", "-C", &target.to_string_lossy()])
-        .stdin(child)
-        .status()
-        .map_err(|e| format!("could not run tar: {e}"))?;
-    if !status.success() {
-        // Leave a hint rather than a half-empty dir.
-        let _ = std::fs::remove_dir_all(target);
-        return Err(format!(
-            "extract failed (exit {})",
-            status.code().unwrap_or(-1)
-        ));
-    }
-    Ok(())
+    ExitCode::SUCCESS
 }

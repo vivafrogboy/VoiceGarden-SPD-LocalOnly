@@ -4,7 +4,6 @@
 //!
 //! ```text
 //! ~/.local/libexec/speech-dispatcher-modules/sd_voicegarden-spd     # module
-//! ~/.local/libexec/speech-dispatcher-modules/voicegarden-spd-refresh
 //! ~/.config/speech-dispatcher/modules/voicegarden-spd.conf          # config
 //! ```
 //!
@@ -64,11 +63,10 @@ fn install_file(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Install the module + refresh helper and make speech-dispatcher load
-/// them.
+/// Install the module and make speech-dispatcher load it.
 ///
-/// * `module_src` / `refresh_src` — binaries to install (typically from a
-///   release tarball or `target/release`).
+/// * `module_src` — module binary to install (typically from a release
+///   tarball or `target/release`).
 /// * `models_dir` — value to write as `ModelsDir` (defaults kept when
 ///   `None`).
 ///
@@ -77,11 +75,7 @@ fn install_file(src: &Path, dst: &Path) -> Result<(), String> {
 /// explicit `AddModule` line is being managed it is appended only once
 /// (an existing registration for this binary path is replaced, not
 /// duplicated).
-pub fn install(
-    module_src: &Path,
-    refresh_src: &Path,
-    models_dir: Option<&str>,
-) -> Result<Vec<String>, String> {
+pub fn install(module_src: &Path, models_dir: Option<&str>) -> Result<Vec<String>, String> {
     let mut steps = Vec::new();
 
     let module_dst = user_module_dir().join(MODULE_BIN);
@@ -99,9 +93,15 @@ pub fn install(
         ));
     }
 
-    let refresh_dst = user_module_dir().join("voicegarden-spd-refresh");
-    install_file(refresh_src, &refresh_dst)?;
-    steps.push(format!("installed {}", refresh_dst.display()));
+    // Upstream (cloud-capable) installs also shipped a cloud voice-cache
+    // refresh helper. This local-only build has none; remove a stale one.
+    let stale_refresh = user_module_dir().join("voicegarden-spd-refresh");
+    if stale_refresh.exists() && std::fs::remove_file(&stale_refresh).is_ok() {
+        steps.push(format!(
+            "removed {} (cloud helper, not part of the local-only build)",
+            stale_refresh.display()
+        ));
+    }
 
     // speech-dispatcher resolves its user module directory as
     // `~/.local/share/../libexec/speech-dispatcher-modules`. The `..` hop
@@ -320,19 +320,16 @@ pub fn uninstall() -> Result<Vec<String>, String> {
 /// Installation status snapshot (for `status` and humans).
 pub struct Status {
     pub module_installed: Option<PathBuf>,
-    pub refresh_installed: Option<PathBuf>,
     pub config_installed: Option<PathBuf>,
     pub registered: bool,
     /// How the daemon loads us: auto-detection vs explicit AddModule.
     pub registration_mode: &'static str,
     pub local_voices: usize,
-    pub cloud_voices: usize,
 }
 
 #[must_use]
 pub fn status(cfg: &crate::config::ModuleConfig) -> Status {
     let module = user_module_dir().join(MODULE_BIN);
-    let refresh = user_module_dir().join("voicegarden-spd-refresh");
     let conf = user_speechd_config_dir().join("modules/voicegarden-spd.conf");
     let explicit = std::fs::read_to_string(user_speechd_config_dir().join("speechd.conf"))
         .map(|t| t.lines().any(is_our_addmodule))
@@ -346,13 +343,9 @@ pub fn status(cfg: &crate::config::ModuleConfig) -> Status {
     let registered = explicit || module_installed.is_some();
 
     let local = crate::voices::local_voices(&cfg.models_dirs(), cfg.num_threads);
-    let cache = crate::voices::load_voice_cache(&cfg.voice_cache_file);
-    let creds = crate::voices::load_credentials(&cfg.credentials_file);
-    let cloud = crate::voices::cloud_voices(&cache, &creds);
 
     Status {
         module_installed,
-        refresh_installed: refresh.exists().then_some(refresh),
         config_installed: conf.exists().then_some(conf),
         registered,
         registration_mode: if explicit {
@@ -361,7 +354,6 @@ pub fn status(cfg: &crate::config::ModuleConfig) -> Status {
             "auto-detected from the module directory"
         },
         local_voices: local.len(),
-        cloud_voices: cloud.len(),
     }
 }
 

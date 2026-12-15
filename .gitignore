@@ -3,3 +3,5 @@ Cargo.lock.bak
 *.wav
 node_modules/
 .DS_Store
+.sherpa-archives/
+__pycache__/

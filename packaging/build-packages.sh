@@ -2,8 +2,14 @@
 # Build .deb and .rpm packages from built binaries using nfpm.
 #
 # Usage: build-packages.sh <bin-dir> <version> <deb-arch> <rpm-arch> <triplet> <out-dir>
-#   bin-dir  — directory containing sd_voicegarden-spd, voicegarden-spd-refresh,
-#              voicegarden-spd, and voicegarden-spd.conf (sample config)
+#   bin-dir  — directory containing sd_voicegarden-spd, voicegarden-spd,
+#              and voicegarden-spd.conf (sample config)
+#
+# Local-only build: the packages ship no cloud helper and NO install/remove
+# scriptlets (nothing runs as root at install time). speech-dispatcher
+# auto-detects the module from its system module directory; if your
+# /etc/speech-dispatcher/speechd.conf registers modules with AddModule
+# lines, add ours by hand (see README).
 #   deb-arch — amd64 | arm64
 #   rpm-arch — x86_64 | aarch64
 #   triplet  — x86_64-linux-gnu | aarch64-linux-gnu
@@ -15,28 +21,31 @@ set -eu
 BIN_DIR="$1"; VERSION="$2"; DEB_ARCH="$3"; RPM_ARCH="$4"; TRIPLET="$5"; OUT_DIR="$6"
 
 [ -x "$BIN_DIR/sd_voicegarden-spd" ] || { echo "missing $BIN_DIR/sd_voicegarden-spd (build first)" >&2; exit 1; }
-for f in voicegarden-spd-refresh voicegarden-spd; do
-    [ -x "$BIN_DIR/$f" ] || { echo "missing $BIN_DIR/$f" >&2; exit 1; }
-done
+[ -x "$BIN_DIR/voicegarden-spd" ] || { echo "missing $BIN_DIR/voicegarden-spd" >&2; exit 1; }
 CONF="$BIN_DIR/voicegarden-spd.conf"
 [ -f "$CONF" ] || CONF="$(dirname "$0")/../config/voicegarden-spd.conf"
 [ -f "$CONF" ] || { echo "sample config not found" >&2; exit 1; }
 
 mkdir -p "$OUT_DIR"
 
-# ---- nfpm (single static binary; cache or download) -----------------------
+# ---- nfpm (single static binary; cache or download + verify) --------------
+# sha256 values match goreleaser's published checksums.txt for v2.43.0.
 NFPM_DIR="${NFPM_DIR:-$OUT_DIR/.nfpm}"
 NFPM_VER="2.43.0"
 case "$(uname -m)" in
-    x86_64) NFPM_ARCH="x86_64" ;;
-    aarch64|arm64) NFPM_ARCH="arm64" ;;
+    x86_64) NFPM_ARCH="x86_64"; NFPM_SHA="a80d5f724ed70b192ffa8a2bde469c013cef559c8afa3441eb51dd9a918beb6b" ;;
+    aarch64|arm64) NFPM_ARCH="arm64"; NFPM_SHA="cfafa3bee852c45a52f2ebbfb063d715235f934d082dc64301a1b9957f3a4032" ;;
     *) echo "unsupported build host: $(uname -m)" >&2; exit 1 ;;
 esac
 NFPM="$NFPM_DIR/nfpm"
 if [ ! -x "$NFPM" ]; then
     mkdir -p "$NFPM_DIR"
-    url="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_${NFPM_ARCH}.tar.gz"
-    curl -fsSL "$url" | tar -xz -C "$NFPM_DIR" nfpm
+    tarball="nfpm_${NFPM_VER}_Linux_${NFPM_ARCH}.tar.gz"
+    url="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/${tarball}"
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$NFPM_DIR/$tarball" "$url"
+    (cd "$NFPM_DIR" && echo "$NFPM_SHA  $tarball" | sha256sum -c -) \
+        || { echo "nfpm checksum mismatch" >&2; rm -f "$NFPM_DIR/$tarball"; exit 1; }
+    tar -xzf "$NFPM_DIR/$tarball" -C "$NFPM_DIR" nfpm
     chmod +x "$NFPM"
 fi
 
@@ -54,15 +63,15 @@ make_yaml() {
         echo "version: $VERSION"
         echo "section: sound"
         echo "priority: optional"
-        echo "maintainer: will wade <willwade@gmail.com>"
-        echo "vendor: AACTools"
-        echo "homepage: https://github.com/AACTools/VoiceGarden-SPD"
+        echo "maintainer: vivafrogboy (local-only fork of VoiceGarden-SPD by will wade)"
+        echo "vendor: VoiceGarden-SPD local-only fork"
+        echo "homepage: https://github.com/vivafrogboy/VoiceGarden-SPD"
         echo "license: MIT"
         echo "description: |"
-        echo "  Speech-dispatcher output module exposing 1300+ sherpa-onnx local voices"
-        echo "  (Kokoro, Piper, Matcha, MMS) and 20 cloud engines (Azure, free Edge,"
-        echo "  OpenAI, ElevenLabs, Google, ...) to every speechd client — Orca,"
-        echo "  Firefox, Okular, Qt apps, spd-say."
+        echo "  Speech-dispatcher output module exposing local sherpa-onnx voices"
+        echo "  (Kokoro, Piper, Matcha, MMS) to every speechd client — Orca,"
+        echo "  Firefox, Okular, Qt apps, spd-say. Local-only build: no cloud"
+        echo "  engines, and the module sandboxes itself with no network access."
         if [ "$kind" = deb ]; then
             echo "depends:"
             echo "  - speech-dispatcher"
@@ -75,8 +84,6 @@ make_yaml() {
         echo "contents:"
         echo "  - src: $BIN_DIR/sd_voicegarden-spd"
         echo "    dst: $modules_dir/sd_voicegarden-spd"
-        echo "  - src: $BIN_DIR/voicegarden-spd-refresh"
-        echo "    dst: $modules_dir/voicegarden-spd-refresh"
         echo "  - src: $BIN_DIR/voicegarden-spd"
         echo "    dst: /usr/bin/voicegarden-spd"
         # bundled GCC-13 libstdc++ (ort's onnxruntime needs it; rpath
@@ -87,9 +94,6 @@ make_yaml() {
         echo "  - src: $CONF"
         echo "    dst: /etc/speech-dispatcher/modules/voicegarden-spd.conf"
         echo "    type: config|noreplace"
-        echo "scripts:"
-        echo "  postinstall: $(dirname "$0")/scripts/postinst"
-        echo "  preremove: $(dirname "$0")/scripts/prerm"
     } > "$file"
 }
 

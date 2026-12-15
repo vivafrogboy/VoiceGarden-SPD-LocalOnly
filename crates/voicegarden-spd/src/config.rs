@@ -16,10 +16,9 @@ pub struct ModuleConfig {
     /// existing users' models keep working. `voicegarden-spd
     /// migrate-models` moves them into `models_dir`.
     pub legacy_models_dirs: Vec<PathBuf>,
-    /// JSON file mapping engine id → credentials object.
-    pub credentials_file: PathBuf,
-    /// Voice-list cache written by `voicegarden-spd-refresh`.
-    pub voice_cache_file: PathBuf,
+    /// Where user-created cloned voices are stored
+    /// (`~/.config/voicegarden-spd/clones.json`).
+    pub clones_file: PathBuf,
     /// Fully-qualified VoiceGarden voice name used when the server's
     /// voice/language selection matches nothing.
     pub default_voice: Option<String>,
@@ -39,8 +38,7 @@ impl Default for ModuleConfig {
         Self {
             models_dir: PathBuf::from(&home).join(".local/share/voicegarden/sherpa-onnx-models"),
             legacy_models_dirs: vec![PathBuf::from(&home).join(".rust-tts-wrapper/sherpaonnx")],
-            credentials_file: PathBuf::from(&home).join(".config/voicegarden-spd/engines.json"),
-            voice_cache_file: PathBuf::from(&home).join(".cache/voicegarden-spd/voices.json"),
+            clones_file: PathBuf::from(&home).join(".config/voicegarden-spd/clones.json"),
             default_voice: None,
             chunk_ms: 250,
             num_threads: 2,
@@ -93,8 +91,15 @@ impl ModuleConfig {
             let value = unquote(value);
             match key {
                 "ModelsDir" => self.models_dir = PathBuf::from(expand(&value)),
-                "CredentialsFile" => self.credentials_file = PathBuf::from(expand(&value)),
-                "VoiceCacheFile" => self.voice_cache_file = PathBuf::from(expand(&value)),
+                // Local-only build: cloud engines are not compiled in, so
+                // their credential and voice-cache files are never read.
+                "CredentialsFile" | "VoiceCacheFile" => {
+                    eprintln!(
+                        "voicegarden-spd: ignoring {key} (line {}): this is a \
+                         local-only build with no cloud engines",
+                        lineno + 1
+                    );
+                }
                 "DefaultVoice" => self.default_voice = Some(value),
                 "ChunkMs" => {
                     if let Ok(ms) = value.parse::<u32>() {
@@ -154,7 +159,9 @@ mod tests {
             "# comment\nModelsDir \"/opt/models\"\nCredentialsFile /etc/vg/creds.json\nDefaultVoice \"kokoro-en-v0_19#1\"\nChunkMs 100\n",
         );
         assert_eq!(cfg.models_dir, PathBuf::from("/opt/models"));
-        assert_eq!(cfg.credentials_file, PathBuf::from("/etc/vg/creds.json"));
+        // cloud settings are accepted (old configs keep working) but unused
+        let default_clones = ModuleConfig::default().clones_file;
+        assert_eq!(cfg.clones_file, default_clones);
         assert_eq!(cfg.default_voice.as_deref(), Some("kokoro-en-v0_19#1"));
         assert_eq!(cfg.chunk_ms, 100);
     }

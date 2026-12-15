@@ -19,7 +19,7 @@ use crate::config::ModuleConfig;
 use crate::glue::{self, msgtype, SPDVoice, STDIN_FILENO};
 use crate::pipeline::{self, Prosody};
 use crate::ssml;
-use crate::voices::{cloud_voices, load_credentials, load_voice_cache, local_voices, VgVoice};
+use crate::voices::{local_voices, VgVoice};
 
 /// Set by STOP and PAUSE; cleared at the start of each utterance.
 static STOP_REQUESTED: LazyLock<Arc<AtomicBool>> =
@@ -77,6 +77,14 @@ static ENGINE_CACHE: LazyLock<Mutex<HashMap<String, Arc<dyn TtsEngine>>>> =
 
 fn config() -> &'static ModuleConfig {
     CONFIG.get_or_init(ModuleConfig::default)
+}
+
+/// Directories the module may write to once sandboxed: the model
+/// directories (the engine writes a generated `lexicon.txt` into a model
+/// directory on first use). Everything else is read-only.
+#[must_use]
+pub fn writable_dirs() -> Vec<std::path::PathBuf> {
+    config().models_dirs()
 }
 
 fn voices() -> &'static [VgVoice] {
@@ -221,28 +229,20 @@ pub extern "C" fn module_init(msg: *mut *mut c_char) -> c_int {
     unsafe { glue::module_audio_set_server() };
 
     let cfg = config();
-    let credentials = load_credentials(&cfg.credentials_file);
-    let cache = load_voice_cache(&cfg.voice_cache_file);
-    let mut list = local_voices(&cfg.models_dirs(), cfg.num_threads);
-    let cloud_count = {
-        let cloud = cloud_voices(&cache, &credentials);
-        let n = cloud.len();
-        list.extend(cloud);
-        n
-    };
-    let local_count = list.len() - cloud_count;
+    // Local-only build: only on-disk sherpa-onnx models become voices.
+    // There is no cloud voice cache and no cloud engine to route to.
+    let list = local_voices(&cfg.models_dirs(), cfg.num_threads);
 
     let status = if list.is_empty() {
         format!(
             "VoiceGarden-SPD {}: no voices. Install sherpa-onnx models under {} \
-             and/or run voicegarden-spd-refresh for cloud voices.",
+             (local-only build: no cloud voices).",
             env!("CARGO_PKG_VERSION"),
             cfg.models_dir.display()
         )
     } else {
         format!(
-            "VoiceGarden-SPD {}: {} voices ({local_count} local sherpa-onnx, \
-             {cloud_count} cloud)",
+            "VoiceGarden-SPD {} (local-only): {} local sherpa-onnx voices",
             env!("CARGO_PKG_VERSION"),
             list.len()
         )
@@ -400,13 +400,13 @@ pub extern "C" fn module_speak_sync(data: *const c_char, bytes: usize, msgtype_:
 
     let prosody = Prosody::from_spd(settings.rate, settings.pitch, settings.volume);
     if LOG_LEVEL.load(Ordering::Relaxed) >= 4 {
-        let preview: String = synth_text.chars().take(160).collect();
+        // Privacy: log only the size of what is spoken, never the text
+        // itself (speechd debug logs persist on disk).
         eprintln!(
-            "voicegarden-spd: engine '{}' voice '{}' ← {:?}{}",
+            "voicegarden-spd: engine '{}' voice '{}' ← {} chars",
             voice.engine_id,
             voice.engine_voice_id,
-            preview,
-            if synth_text.len() > 160 { "…" } else { "" }
+            synth_text.chars().count()
         );
     }
     pipeline::speak(

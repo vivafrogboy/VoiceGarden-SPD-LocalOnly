@@ -39,9 +39,7 @@ pub struct CloneVoice {
 /// Where the store lives (`~/.config/voicegarden-spd/clones.json`).
 #[must_use]
 pub fn clones_file(cfg: &ModuleConfig) -> PathBuf {
-    cfg.credentials_file
-        .parent()
-        .map_or_else(|| PathBuf::from("clones.json"), |d| d.join("clones.json"))
+    cfg.clones_file.clone()
 }
 
 /// Load the store (missing/corrupt file → empty — the module must always
@@ -215,7 +213,7 @@ mod tests {
         let cfg = ModuleConfig::default();
         (
             ModuleConfig {
-                credentials_file: dir.path().join("clones.json"),
+                clones_file: dir.path().join("clones.json"),
                 ..cfg
             },
             dir,
@@ -252,7 +250,7 @@ mod tests {
         let cfg = ModuleConfig {
             models_dir: dir.path().join("models"),
             legacy_models_dirs: vec![],
-            credentials_file: dir.path().join("clones.json"),
+            clones_file: dir.path().join("clones.json"),
             ..ModuleConfig::default()
         };
         // pocket model, reference missing
@@ -283,7 +281,7 @@ mod tests {
                 .path()
                 .join(".local/share/voicegarden/sherpa-onnx-models"),
             legacy_models_dirs: vec![],
-            credentials_file: dir.path().join("clones.json"),
+            clones_file: dir.path().join("clones.json"),
             ..ModuleConfig::default()
         };
         let ref_wav = dir.path().join("ref.wav");

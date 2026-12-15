@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -13,8 +16,10 @@ jobs:
     name: Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           toolchain: stable
           components: rustfmt
@@ -24,26 +29,38 @@ jobs:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           toolchain: stable
           components: clippy
       # The speech-dispatcher protocol sources are vendored, so building
       # needs nothing beyond the Rust toolchain + a C compiler.
-      - run: cargo clippy --all-targets -- -D warnings
+      # Verified (pinned sha256) sherpa-onnx static libs instead of the
+      # build script's unchecked download.
+      - name: Fetch + verify sherpa-onnx static libs
+        run: echo "SHERPA_ONNX_ARCHIVE_DIR=$(scripts/fetch-sherpa-libs.sh "$RUNNER_TEMP/sherpa")" >> "$GITHUB_ENV"
+      - run: cargo clippy --all-targets --locked -- -D warnings
 
   test:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           toolchain: stable
       # The fake-server suite spawns sd_voicegarden-spd and drives the real
       # (vendored) module protocol code — no daemon needed.
-      - run: cargo test
+      # Verified (pinned sha256) sherpa-onnx static libs instead of the
+      # build script's unchecked download.
+      - name: Fetch + verify sherpa-onnx static libs
+        run: echo "SHERPA_ONNX_ARCHIVE_DIR=$(scripts/fetch-sherpa-libs.sh "$RUNNER_TEMP/sherpa")" >> "$GITHUB_ENV"
+      - run: cargo test --locked
 
   speechd-smoke:
     name: Real speechd smoke test (Debian, speechd 0.12)
@@ -69,10 +86,17 @@ jobs:
           curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Verified (pinned sha256) sherpa-onnx static libs instead of the
+      # build script's unchecked download.
+      - name: Fetch + verify sherpa-onnx static libs
+        run: echo "SHERPA_ONNX_ARCHIVE_DIR=$(scripts/fetch-sherpa-libs.sh "$RUNNER_TEMP/sherpa")" >> "$GITHUB_ENV"
 
       - name: Build module + tools
-        run: cargo build --bin sd_voicegarden-spd --bin voicegarden-spd --bin voicegarden-spd-refresh
+        run: cargo build --locked --bin sd_voicegarden-spd --bin voicegarden-spd
 
       - name: Start PulseAudio with a null sink
         run: |
@@ -135,14 +159,21 @@ jobs:
           cd ~/.rust-tts-wrapper/sherpaonnx
           curl -fsSL -o piper.tar.bz2 \
             https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low.tar.bz2
+          echo "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639  piper.tar.bz2" | sha256sum -c -
           mkdir -p piper-en_US-amy-low
           tar -xjf piper.tar.bz2 -C piper-en_US-amy-low --strip-components=1
           rm piper.tar.bz2
           # sherpa-onnx 2.x dropped the espeak phonemizer: English
           # piper/matcha/kokoro models need the voicegarden eng-US
-          # bundle for lexicon generation — provisioned via the real
-          # CLI command (dogfoods the lexicon install path).
-          "$GITHUB_WORKSPACE/target/debug/voicegarden-spd" lexicon install
+          # bundle for lexicon generation. The CLI has no network access
+          # (local-only build), so `lexicon install` only prints the
+          # commands; run the same pinned + sha256-checked download here.
+          "$GITHUB_WORKSPACE/target/debug/voicegarden-spd" lexicon install | grep -F 'sha256sum -c'
+          curl -fsSL -o eng-US.tar.gz https://github.com/AACTools/voicegarden-lexicons/releases/download/v0.7.0/eng-US.tar.gz
+          echo "39a8bb89b073fc2ce6c232431cc61cfb04ff61a65f3038b0f3ae0b0fbc172739  eng-US.tar.gz" | sha256sum -c -
+          mkdir -p ~/.voicegarden/lexicons/eng-US
+          tar -xzf eng-US.tar.gz -C ~/.voicegarden/lexicons/eng-US
+          rm eng-US.tar.gz
           speech-dispatcher --spawn
           sleep 2
           spd-say -o voicegarden-spd -y piper-en_US-amy-low#0 -w "Hello from the VoiceGarden speech dispatcher module."
@@ -156,6 +187,10 @@ jobs:
             echo "real-model utterance failed" >&2
             exit 1
           fi
+          # Local-only sandbox: the running module must carry a seccomp
+          # filter (Seccomp: 2 = filter mode).
+          PID=$(pgrep -f sd_voicegarden-spd | head -n1)
+          grep -E '^Seccomp:\s+2$' "/proc/$PID/status"
 
       - name: Bench (informational — cold vs warm synthesis)
         run: |

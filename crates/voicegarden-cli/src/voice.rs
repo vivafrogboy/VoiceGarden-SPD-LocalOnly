@@ -1,5 +1,6 @@
 //! `voicegarden-spd voice …` — search/list/info/test over the merged
-//! local + cached-cloud voice list.
+//! local voice list (this build has no cloud engines, so cloud filters
+//! always match nothing).
 
 use clap::Subcommand;
 use serde::Serialize;

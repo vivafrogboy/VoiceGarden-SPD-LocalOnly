@@ -1,6 +1,6 @@
 [package]
 name = "voicegarden-spd"
-description = "VoiceGarden speech-dispatcher output module: 1300+ sherpa-onnx local voices and 20 cloud engines for every speechd client"
+description = "VoiceGarden speech-dispatcher output module (local-only build): sherpa-onnx voices for every speechd client, no cloud engines, no network"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,14 +15,12 @@ authors.workspace = true
 name = "sd_voicegarden-spd"
 path = "src/main.rs"
 
-[[bin]]
-name = "voicegarden-spd-refresh"
-path = "src/bin/refresh.rs"
-
 [dependencies]
 rust-tts-wrapper.workspace = true
 sherpa-onnx-models.workspace = true
 libc = "0.2"
+# Filesystem sandbox (Linux Landlock LSM), best-effort on older kernels.
+landlock = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

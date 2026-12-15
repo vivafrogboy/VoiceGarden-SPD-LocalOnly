@@ -1,8 +1,7 @@
 #!/bin/sh
 # VoiceGarden-SPD uninstall script — removes everything and leaves no trace.
 #
-# Usage: curl -fsSL https://raw.githubusercontent.com/AACTools/VoiceGarden-SPD/main/scripts/uninstall.sh | sudo sh
-# Or:    sudo sh scripts/uninstall.sh
+# Usage: read it first, then run from a checkout: sh scripts/uninstall.sh
 
 set -eu
 
@@ -53,4 +52,4 @@ fi
 
 echo ""
 echo "Done. VoiceGarden-SPD is fully removed."
-echo "Install fresh: curl -fsSL https://raw.githubusercontent.com/AACTools/VoiceGarden-SPD/main/scripts/install.sh | sh"
+echo "Reinstall: see README (verified release package or build from source)."

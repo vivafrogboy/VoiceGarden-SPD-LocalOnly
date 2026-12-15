@@ -4,8 +4,18 @@ on:
   push:
     tags: ["v*"]
 
+# Least privilege by default; only the publish job may write.
 permissions:
-  contents: write
+  contents: read
+
+# Supply-chain notes (local-only fork):
+# * Third-party actions are pinned to full commit SHAs (tag in a comment).
+# * `cargo build --locked`: the build uses exactly the dependency versions
+#   and checksums in Cargo.lock.
+# * The prebuilt sherpa-onnx/ONNX Runtime static libraries and the nfpm
+#   packager are checked against pinned sha256 hashes before use.
+# * Every release publishes SHA256SUMS and a signed build-provenance
+#   attestation (verify with `gh attestation verify <file> -R <repo>`).
 
 jobs:
   build:
@@ -33,9 +43,11 @@ jobs:
             rpm_arch: aarch64
             triplet: aarch64-linux-gnu
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           toolchain: stable
 
@@ -55,31 +67,30 @@ jobs:
           V=$(grep -m1 '^version' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
           [ "$TAG" = "$V" ] || { echo "tag v$TAG != Cargo.toml version $V"; exit 1; }
 
+      - name: Fetch + verify sherpa-onnx static libs (pinned sha256)
+        run: echo "SHERPA_ONNX_ARCHIVE_DIR=$(scripts/fetch-sherpa-libs.sh "$RUNNER_TEMP/sherpa")" >> "$GITHUB_ENV"
+
       - name: Build
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Assemble tarball
         run: |
           DIR="voicegarden-spd-${GITHUB_REF_NAME}-${{ matrix.arch }}-linux"
           mkdir -p "dist/$DIR"
           cp target/release/sd_voicegarden-spd \
-             target/release/voicegarden-spd-refresh \
              target/release/voicegarden-spd \
              "dist/$DIR/"
-          cp config/voicegarden-spd.conf scripts/install.sh README.md LICENSE "dist/$DIR/"
-          chmod +x "dist/$DIR/install.sh" "dist/$DIR/sd_voicegarden-spd" \
-                   "dist/$DIR/voicegarden-spd-refresh" "dist/$DIR/voicegarden-spd"
+          cp config/voicegarden-spd.conf README.md LICENSE "dist/$DIR/"
+          chmod +x "dist/$DIR/sd_voicegarden-spd" "dist/$DIR/voicegarden-spd"
           tar -C dist -czf "dist/${DIR}.tar.gz" "$DIR"
-          # 'latest' alias so scripts/install.sh can use a stable URL.
-          cp "dist/${DIR}.tar.gz" "dist/voicegarden-spd-latest-${{ matrix.arch }}-linux.tar.gz"
           # staging dir for the packaging step
           mkdir -p dist/bin
-          cp target/release/sd_voicegarden-spd target/release/voicegarden-spd-refresh \
-             target/release/voicegarden-spd config/voicegarden-spd.conf dist/bin/
+          cp target/release/sd_voicegarden-spd target/release/voicegarden-spd \
+             config/voicegarden-spd.conf dist/bin/
 
       - name: Build .deb + .rpm (nfpm)
-        # build-packages.sh downloads nfpm itself (cached under NFPM_DIR)
-        # and knows the correct release-asset naming.
+        # build-packages.sh downloads nfpm itself (sha256-checked, cached
+        # under NFPM_DIR) and knows the correct release-asset naming.
         run: |
           ./packaging/build-packages.sh dist/bin "${GITHUB_REF_NAME#v}" \
               "${{ matrix.deb_arch }}" "${{ matrix.rpm_arch }}" "${{ matrix.triplet }}" dist
@@ -90,11 +101,16 @@ jobs:
         run: |
           dist/bin/voicegarden-spd --version
           dist/bin/sd_voicegarden-spd </dev/null >/dev/null 2>&1 || [ $? -eq 2 ]
+          # The local-only sandbox must be active in the CLI.
+          dist/bin/voicegarden-spd doctor 2>&1 | grep -F '[ok]   network sandbox'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-artifacts-${{ matrix.arch }}
-          path: dist/
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
           retention-days: 3
 
   test-deb:
@@ -127,7 +143,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates curl bzip2 \
               speech-dispatcher speech-dispatcher-audio-plugins \
               pulseaudio pulseaudio-utils
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-artifacts-${{ matrix.arch }}
       - name: dpkg install
@@ -135,6 +151,7 @@ jobs:
           DEB=$(ls voicegarden-spd_*_${{ matrix.deb_arch }}.deb)
           apt-get install -y "./$DEB"
           dpkg -L voicegarden-spd | grep -E 'sd_voicegarden-spd|usr/bin|modules/voicegarden-spd.conf'
+          ! dpkg -L voicegarden-spd | grep -q voicegarden-spd-refresh
           voicegarden-spd --version
       - name: End-to-end speak
         run: |
@@ -167,12 +184,18 @@ jobs:
           spd-say -o voicegarden-spd -L > /tmp/voices.txt || { cat /tmp/voices.txt; exit 1; }
           cat /tmp/voices.txt
           grep -q piper-en_US-amy-low#0 /tmp/voices.txt
+          # Test assets are downloaded by this job (the CLI has no network
+          # access) and checked against pinned sha256 hashes.
           cd ~/.rust-tts-wrapper/sherpaonnx
           curl -fsSL -o p.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low.tar.bz2
+          echo "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639  p.tar.bz2" | sha256sum -c -
           tar -xjf p.tar.bz2 -C piper-en_US-amy-low --strip-components=1
           # English piper needs the voicegarden eng-US bundle for lexicon
           # generation (sherpa-onnx 2.x has no espeak phonemizer).
-          voicegarden-spd lexicon install
+          curl -fsSL -o eng-US.tar.gz https://github.com/AACTools/voicegarden-lexicons/releases/download/v0.7.0/eng-US.tar.gz
+          echo "39a8bb89b073fc2ce6c232431cc61cfb04ff61a65f3038b0f3ae0b0fbc172739  eng-US.tar.gz" | sha256sum -c -
+          mkdir -p ~/.voicegarden/lexicons/eng-US
+          tar -xzf eng-US.tar.gz -C ~/.voicegarden/lexicons/eng-US
           spd-say -o voicegarden-spd -y piper-en_US-amy-low#0 -w "Package smoke test."
           trap - EXIT
       - name: doctor (post-install diagnostics)
@@ -186,22 +209,34 @@ jobs:
     name: Publish GitHub release
     runs-on: ubuntu-latest
     needs: [build, test-deb]
+    permissions:
+      contents: write       # create the release
+      id-token: write       # sign the provenance attestation
+      attestations: write   # store the provenance attestation
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: release-artifacts-*
           merge-multiple: true
           path: dist
-      - name: Collect release files
+      - name: Checksums
         run: |
-          cp scripts/install.sh dist/install.sh
+          cd dist
+          sha256sum *.tar.gz *.deb *.rpm > SHA256SUMS
+          cat SHA256SUMS
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           generate_release_notes: true
           files: |
             dist/*.tar.gz
             dist/*.deb
             dist/*.rpm
-            dist/install.sh
+            dist/SHA256SUMS

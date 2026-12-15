@@ -1,25 +1,12 @@
 //! Voice-list construction.
 //!
-//! VoiceGarden exposes one merged voice list to speech-dispatcher:
-//!
-//! * **Local sherpa-onnx models** — every model directory found under
-//!   `ModelsDir` that matches an id in the embedded 1300-model registry.
-//!   Voices are named `<model-id>#<speaker-id>`.
-//! * **Cloud engines** — voices enumerated by `voicegarden-spd-refresh`
-//!   (or the config app) and cached on disk; the module never touches the
-//!   network during init. Voices are named `<engine>/<voice-id>`.
-//!
-//! Cloud voice lists live in a small JSON cache:
-//!
-//! ```json
-//! { "engines": { "edge": [ {"id": "en-US-AriaNeural", "name": "...",
-//!                            "gender": "Female", "lang": "en-US"} ] } }
-//! ```
+//! This is a local-only build: VoiceGarden exposes only **local
+//! sherpa-onnx models** to speech-dispatcher — every model directory found
+//! under `ModelsDir` that matches an id in the embedded model registry.
+//! Voices are named `<model-id>#<speaker-id>`. Cloud engines are not
+//! compiled in, and no cloud voice cache or credentials file is read.
 
-use std::collections::HashMap;
 use std::path::Path;
-
-use serde::{Deserialize, Serialize};
 
 /// A VoiceGarden voice as presented to speech-dispatcher.
 #[derive(Debug, Clone)]
@@ -200,23 +187,6 @@ pub fn cloud_pcm_rate(engine_id: &str) -> u32 {
     }
 }
 
-/// On-disk cloud voice cache.
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct VoiceCache {
-    pub engines: HashMap<String, Vec<CachedVoice>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CachedVoice {
-    pub id: String,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub gender: String,
-    #[serde(default)]
-    pub lang: String,
-}
-
 /// The model's actual output rate, read from its own config file
 /// (`<model-id>/*.onnx.json`) next to the onnx graph.
 ///
@@ -339,93 +309,12 @@ pub fn local_voices(models_dirs: &[std::path::PathBuf], num_threads: i32) -> Vec
     voices
 }
 
-/// Load the cloud voice cache file (missing file → empty cache, not an
-/// error — the module must start without network).
-pub fn load_voice_cache(path: &Path) -> VoiceCache {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
-/// Turn the cache + credentials into cloud voices.
-pub fn cloud_voices(cache: &VoiceCache, credentials: &serde_json::Value) -> Vec<VgVoice> {
-    let mut voices = Vec::new();
-    // `edge` needs no credentials; include it whenever the cache has it.
-    let mut engine_ids: Vec<&String> = cache.engines.keys().collect();
-    engine_ids.sort();
-    for engine_id in engine_ids {
-        let has_creds = credentials.get(engine_id).is_some();
-        if !has_creds && engine_id != "edge" {
-            continue;
-        }
-        let creds_value = credentials
-            .get(engine_id)
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
-        let creds_json = creds_value.to_string();
-        for v in &cache.engines[engine_id] {
-            let multilingual = v.id.to_lowercase().contains("multilingual")
-                || v.name.to_lowercase().contains("multilingual");
-            voices.push(VgVoice {
-                spd_name: format!("{engine_id}/{}", v.id),
-                fallback: None,
-                language: v.lang.clone(),
-                variant: variant_for_gender(&v.gender),
-                engine_id: engine_id.clone(),
-                engine_voice_id: v.id.clone(),
-                credentials: creds_json.clone(),
-                sample_rate: None,
-                pcm_rate: cloud_pcm_rate(engine_id),
-                ssml_capable: engine_accepts_ssml(engine_id),
-                display_name: if v.name.is_empty() {
-                    v.id.clone()
-                } else {
-                    v.name.clone()
-                },
-                gender: v.gender.clone(),
-                quality: String::new(),
-                model_type: String::new(),
-                languages: vec![v.lang.clone()],
-                multilingual,
-                license: String::new(),
-                num_speakers: 1,
-            });
-        }
-    }
-    voices
-}
-
-/// Map a gender string to the speech-dispatcher voice-type vocabulary used
-/// in the `variant` field (lowercase to match `cmd_list_voices`'s
-/// case-insensitive comparison).
-fn variant_for_gender(gender: &str) -> String {
-    match gender.to_ascii_lowercase().as_str() {
-        "male" => "male1".into(),
-        "female" => "female1".into(),
-        _ => String::new(),
-    }
-}
-
-/// The full merged voice list for a config: local models first, then the
-/// cached cloud voices of credentialed engines (+ edge).
+/// The full voice list for a config: local models, then user-created
+/// clones (pocket/zipvoice + a reference clip, `clone-<name>#0`).
 pub fn merged_voices(cfg: &crate::config::ModuleConfig) -> Vec<VgVoice> {
     let mut list = local_voices(&cfg.models_dirs(), cfg.num_threads);
-    // User-created clones (pocket/zipvoice + a reference clip) come after
-    // the installed models — `clone-<name>#0`.
     list.extend(crate::clones::clone_voices(cfg));
-    let cache = load_voice_cache(&cfg.voice_cache_file);
-    let credentials = load_credentials(&cfg.credentials_file);
-    list.extend(cloud_voices(&cache, &credentials));
     list
-}
-
-/// Load the credentials file (`engines.json`).
-pub fn load_credentials(path: &Path) -> serde_json::Value {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| serde_json::json!({}))
 }
 
 #[cfg(test)]
@@ -460,48 +349,6 @@ mod tests {
         assert!(voices
             .iter()
             .any(|v| v.spd_name == "piper-en_US-lessac-high#0"));
-    }
-
-    #[test]
-    fn cache_roundtrip_and_cloud_voices() {
-        let mut cache = VoiceCache::default();
-        cache.engines.insert(
-            "edge".into(),
-            vec![CachedVoice {
-                id: "en-US-AriaNeural".into(),
-                name: "Aria".into(),
-                gender: "Female".into(),
-                lang: "en-US".into(),
-            }],
-        );
-        cache.engines.insert(
-            "openai".into(),
-            vec![CachedVoice {
-                id: "alloy".into(),
-                name: "Alloy".into(),
-                gender: String::new(),
-                lang: "en".into(),
-            }],
-        );
-
-        // No credentials → only edge survives.
-        let voices = cloud_voices(&cache, &serde_json::json!({}));
-        assert_eq!(voices.len(), 1);
-        assert_eq!(voices[0].spd_name, "edge/en-US-AriaNeural");
-        assert_eq!(voices[0].variant, "female1");
-
-        // With openai credentials both engines appear.
-        let creds = serde_json::json!({"openai": {"apiKey": "k"}});
-        let voices = cloud_voices(&cache, &creds);
-        assert_eq!(voices.len(), 2);
-        let openai = voices.iter().find(|v| v.engine_id == "openai").unwrap();
-        assert_eq!(openai.credentials, r#"{"apiKey":"k"}"#);
-    }
-
-    #[test]
-    fn missing_cache_is_empty() {
-        let cache = load_voice_cache(Path::new("/nonexistent/voices.json"));
-        assert!(cache.engines.is_empty());
     }
 
     fn fixture_voices() -> Vec<VgVoice> {

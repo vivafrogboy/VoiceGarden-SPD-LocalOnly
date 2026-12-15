@@ -1,9 +1,12 @@
 //! voicegarden-spd — management CLI for the VoiceGarden speech-dispatcher
-//! module: engine credentials, voice search, install/diagnostics.
+//! module: voice search, install/diagnostics.
+//!
+//! Local-only build: no cloud engines, and the CLI blocks its own network
+//! access (and that of anything it runs) at startup. Commands that would
+//! download something print verifiable download commands instead.
 
 mod clone;
 mod doctor;
-mod engine;
 mod lexicon;
 mod model;
 mod voice;
@@ -17,7 +20,8 @@ use voicegarden_spd::config::ModuleConfig;
 use voicegarden_spd::installer;
 
 const USAGE_FOOTER: &str = "\
-Full docs: https://github.com/AACTools/VoiceGarden-SPD";
+Local-only build: no cloud engines; this tool has no network access.
+Full docs: https://github.com/vivafrogboy/VoiceGarden-SPD";
 
 #[derive(Parser)]
 #[command(
@@ -55,11 +59,6 @@ enum Cmd {
     Status,
     /// Diagnose a broken setup
     Doctor,
-    /// Refresh the cloud voice cache (network)
-    Refresh {
-        /// Refresh only these engines (default: all + edge)
-        engines: Vec<String>,
-    },
     /// Speak once directly through rust-tts-wrapper (no speechd)
     Speak {
         /// Voice name (see `voice search`)
@@ -76,7 +75,7 @@ enum Cmd {
     },
     /// Move legacy model directories into the primary models dir
     MigrateModels,
-    /// Phonetic lexicon bundles for the installed models (network)
+    /// Phonetic lexicon bundles for the installed models
     #[command(subcommand)]
     Lexicon(lexicon::LexiconCmd),
     /// Cloned voices: zero-shot model + reference clip (pocket/zipvoice)
@@ -84,10 +83,7 @@ enum Cmd {
     Clone(clone::CloneCmd),
     /// (alias for `voice list`)
     Voices,
-    /// Engine management: credentials, verification, cache
-    #[command(subcommand)]
-    Engine(engine::EngineCmd),
-    /// Voice search over local models + cached cloud voices
+    /// Voice search over installed local models
     #[command(subcommand)]
     Voice(voice::VoiceCmd),
     /// Search the full sherpa-onnx model registry (incl. not-installed)
@@ -99,6 +95,11 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
+    // Local-only build: no network for this process or anything it runs.
+    if let Err(e) = voicegarden_spd::sandbox::deny_network() {
+        eprintln!("voicegarden-spd: refusing to run: {e}");
+        return ExitCode::FAILURE;
+    }
     let cli = Cli::parse();
     let cfg_path = cli.config.as_deref().and_then(|p| p.to_str());
 
@@ -117,7 +118,6 @@ fn main() -> ExitCode {
                 e
             }
         }),
-        Cmd::Refresh { engines } => cmd_refresh(cfg_path, &engines),
         Cmd::Speak { voice, text } => crate::voice::preview(&voice, &text, cfg_path),
         Cmd::Bench { voice, text, runs } => cmd_bench(&voice, &text, runs, cfg_path),
         Cmd::MigrateModels => cmd_migrate_models(),
@@ -128,7 +128,6 @@ fn main() -> ExitCode {
             return clone::run(cmd, &load_cfg(cfg_path));
         }
         Cmd::Voices => crate::voice::list(cfg_path, &voice::ListArgs),
-        Cmd::Engine(cmd) => engine::run(cmd, cfg_path),
         Cmd::Voice(cmd) => voice::run(cmd, cfg_path),
         Cmd::Model(cmd) => model::run(cmd),
         Cmd::CheckModel { voice } => {
@@ -159,13 +158,6 @@ impl Style {
             enabled: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
         }
     }
-    pub fn bold(&self, s: &str) -> String {
-        if self.enabled {
-            format!("\x1b[1m{s}\x1b[0m")
-        } else {
-            s.to_string()
-        }
-    }
     pub fn dim(&self, s: &str) -> String {
         if self.enabled {
             format!("\x1b[2m{s}\x1b[0m")
@@ -190,13 +182,6 @@ impl Style {
     pub fn green(&self, s: &str) -> String {
         if self.enabled {
             format!("\x1b[32m{s}\x1b[0m")
-        } else {
-            s.to_string()
-        }
-    }
-    pub fn red(&self, s: &str) -> String {
-        if self.enabled {
-            format!("\x1b[31m{s}\x1b[0m")
         } else {
             s.to_string()
         }
@@ -252,8 +237,7 @@ pub(crate) fn load_cfg(cfg_path: Option<&str>) -> ModuleConfig {
 
 fn cmd_install(models_dir: Option<&str>, restart: bool) -> Result<(), String> {
     let module = find_binary(voicegarden_spd::installer::MODULE_BIN)?;
-    let refresh_bin = find_binary("voicegarden-spd-refresh")?;
-    let steps = installer::install(&module, &refresh_bin, models_dir)?;
+    let steps = installer::install(&module, models_dir)?;
     for s in &steps {
         println!("  {s}");
     }
@@ -322,17 +306,14 @@ fn restart_speechd() -> bool {
 fn cmd_status(cfg_path: Option<&str>) -> Result<(), String> {
     let cfg = load_cfg(cfg_path);
     let st = installer::status(&cfg);
-    println!("VoiceGarden-SPD {}", env!("CARGO_PKG_VERSION"));
+    println!(
+        "VoiceGarden-SPD {} (local-only build)",
+        env!("CARGO_PKG_VERSION")
+    );
     println!();
     println!(
         "  module binary : {}",
         st.module_installed
-            .as_ref()
-            .map_or("-".into(), |p| p.display().to_string())
-    );
-    println!(
-        "  refresh tool  : {}",
-        st.refresh_installed
             .as_ref()
             .map_or("-".into(), |p| p.display().to_string())
     );
@@ -349,39 +330,14 @@ fn cmd_status(cfg_path: Option<&str>) -> Result<(), String> {
     );
     println!();
     println!("  models dir    : {}", cfg.models_dir.display());
-    println!("  credentials   : {}", cfg.credentials_file.display());
-    println!("  voice cache   : {}", cfg.voice_cache_file.display());
     println!();
-    println!(
-        "  voices        : {} local (offline), {} cloud (cache)",
-        st.local_voices, st.cloud_voices
-    );
-    if st.cloud_voices == 0 {
-        println!("                 run `voicegarden-spd engine add <engine>` or `refresh` for cloud voices");
-    }
-    Ok(())
-}
-
-fn cmd_refresh(cfg_path: Option<&str>, engines: &[String]) -> Result<(), String> {
-    let engines_override = std::env::var_os("VOICEGARDEN_ENGINES_JSON").map(PathBuf::from);
-    let only: Option<Vec<String>> = (!engines.is_empty()).then(|| engines.to_vec());
-    let report = voicegarden_spd::refresh::run_refresh(
-        cfg_path,
-        engines_override.as_deref(),
-        only.as_deref(),
-    )?;
-    if !report.failures.is_empty() {
-        eprintln!(
-            "voicegarden-spd: {} engine(s) failed: {}",
-            report.failures.len(),
-            report.failures.join("; ")
-        );
-    }
+    println!("  voices        : {} local (offline)", st.local_voices);
+    println!("  network       : blocked (seccomp; no cloud engines in this build)");
     Ok(())
 }
 
 fn cmd_bench(voice: &str, text: &str, runs: usize, cfg_path: Option<&str>) -> Result<(), String> {
-    use voicegarden_spd::voices::{cloud_pcm_rate, merged_voices};
+    use voicegarden_spd::voices::merged_voices;
 
     let cfg = load_cfg(cfg_path);
     let v = merged_voices(&cfg)
@@ -431,7 +387,6 @@ fn cmd_bench(voice: &str, text: &str, runs: usize, cfg_path: Option<&str>) -> Re
         samples[samples.len() / 2],
         samples[0]
     );
-    let _ = cloud_pcm_rate(&v.engine_id);
     println!();
     println!("note: engine instances (and loaded ONNX models) are cached for the");
     println!("module's lifetime — only the first utterance per model pays the cold cost.");
