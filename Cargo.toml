@@ -1,10 +1,14 @@
 [workspace]
 resolver = "2"
 members = ["crates/voicegarden-spd", "crates/voicegarden-cli"]
+# Vendored, patched dependencies (see third_party/PATCHES.md). They are
+# built as path dependencies, not as workspace members.
+exclude = ["third_party/rust-tts-wrapper", "third_party/sherpa-onnx-sys"]
 
 [workspace.dependencies]
-# Pinned to a tagged rust-tts-wrapper release; bump on the next release.
-rust-tts-wrapper = { git = "https://github.com/AACTools/rust-tts-wrapper", tag = "v1.21.0", default-features = false, features = [
+# Vendored copy of rust-tts-wrapper v1.21.0 with its web-download code
+# (ureq) removed. See third_party/PATCHES.md.
+rust-tts-wrapper = { path = "third_party/rust-tts-wrapper", default-features = false, features = [
     # Local-only build: the "cloud" feature (Azure, Edge, OpenAI, ...) is
     # deliberately NOT enabled, so no cloud engine code is compiled in.
     "sherpaonnx",
@@ -24,3 +28,7 @@ lto = true
 codegen-units = 1
 strip = true
 
+# Use the vendored sherpa-onnx-sys 2.0.1, whose build script no longer
+# downloads anything (see third_party/PATCHES.md).
+[patch.crates-io]
+sherpa-onnx-sys = { path = "third_party/sherpa-onnx-sys" }

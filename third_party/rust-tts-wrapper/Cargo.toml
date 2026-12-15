@@ -7,42 +7,15 @@ description = "Cross-platform TTS wrapper with C API — mirrors js-tts-wrapper 
 repository = "https://github.com/AACTools/rust-tts-wrapper"
 keywords = ["tts", "text-to-speech", "speech", "accessibility", "assistive-technology"]
 categories = ["accessibility", "api-bindings", "multimedia::audio"]
+# VoiceGarden-SPD local-only fork: vendored copy (see PATCHES.md).
+# Examples, tests and benches are not vendored.
+autoexamples = false
+autotests = false
+autobenches = false
 
 [lib]
-crate-type = ["cdylib", "staticlib", "lib"]
-
-[[example]]
-name = "quick-start"
-path = "examples/quick-start.rs"
-
-
-
-
-[[example]]
-name = "word-boundary-demo"
-path = "examples/word-boundary-demo.rs"
-
-[[example]]
-name = "streaming-audio-demo"
-path = "examples/streaming-audio-demo.rs"
-
-[[example]]
-name = "advanced-features-demo"
-path = "examples/advanced-features-demo.rs"
-
-[[example]]
-name = "simple-test"
-path = "examples/simple-test.rs"
-
-[[example]]
-name = "voice-clone"
-path = "examples/voice-clone.rs"
-required-features = ["cloning"]
-
-[[example]]
-name = "sherpa2-smoke"
-path = "examples/sherpa2_smoke.rs"
-required-features = ["sherpaonnx"]
+# Local-only fork: Rust library only (no C ABI cdylib/staticlib).
+crate-type = ["lib"]
 
 [features]
 # sapi removed from defaults (issue #57): the build.rs assert makes
@@ -77,7 +50,7 @@ ssml-phoneme = ["byt5-p2g", "ssml-expand"]
 phonon = [
   "dep:ptts",
   # the model installer (#102/#180): shared machinery + HF downloads
-  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+  "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
 ]
 
 # wrapper-level <say-as> expansion (characters/cardinal/ordinal/date/
@@ -93,7 +66,7 @@ omnivoice-local = [
   "dep:hound",
   "ssml-expand",
   # the model installer (#102 Phase 2): shared machinery + registry rows
-  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+  "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
   "dep:sherpa-onnx-models",
 ]
 # #139: in-process playback (cpal) for the sherpa local-play path on
@@ -106,9 +79,9 @@ sherpaonnx = ["sherpa-onnx", "dep:sherpa-onnx-models", "dep:unicode-normalizatio
     # #120: in-process WASAPI playback on Windows (the windows crate
     # is target-gated — resolves to nothing elsewhere)
     "windows",
-    # the model installer (#102): HTTP with resume, archives, checksums,
-    # disk preflight — same client family as voicegarden-lexicons (ureq)
-    "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2"]
+    # the model installer (#102): archives, checksums, disk preflight.
+    # Local-only fork: no HTTP client ("dep:ureq" removed).
+    "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2"]
 # German Piper G2P uses the same FST crate version as VoiceGarden's
 # bundle loader. Its ONNX feature is disabled for Sherpa builds.
 sherpa-g2p = ["dep:voicegarden-lexicons", "dep:floravox-g2p-fst"]
@@ -128,7 +101,7 @@ floravox = [
   # the model installer (#102): the floravox source installs through
   # the same shared machinery as sherpa; the embedded registry crate
   # is shared with sherpaonnx (the floravox-student + patched rows)
-  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+  "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
   "dep:sherpa-onnx-models",
 ]
 # Lexicon + Phonetisaurus G2P chains for non-English phoneme voices, plus
@@ -159,7 +132,7 @@ qwen3-local = [
   "dep:base64",
   "ssml-expand",
   # the model installer (#102/#180): adopt + catalogue machinery
-  "dep:ureq", "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
+  "dep:tar", "dep:bzip2-rs", "dep:flate2", "dep:fs2", "dep:sha2",
 ]
 # Voice cloning: VoiceIdentity/VoiceCloning trait, LJSpeech corpus, Apple
 # Personal Voice export import, and enrollment clients for the instant
@@ -252,10 +225,9 @@ unicode-normalization = { version = "0.1", optional = true }
 symphonia = { version = "0.5", optional = true, default-features = false, features = ["mp3", "wav", "pcm"] }
 # SHA-256 for the Edge (Read Aloud) Sec-MS-GEC auth token.
 sha2 = { version = "0.11", optional = true }
-# model installer (#102): ureq matches the voicegarden-lexicons client;
+# model installer (#102) (local-only fork: the ureq HTTP client is removed);
 # bzip2-rs is pure-Rust (no C toolchain burden on mobile cross-builds);
 # fs2 supplies cross-platform available-space
-ureq = { version = "2", optional = true, default-features = false, features = ["tls"] }
 tar = { version = "0.4", optional = true }
 bzip2-rs = { version = "0.1", optional = true }
 flate2 = { version = "1", optional = true }
@@ -282,8 +254,7 @@ speech-dispatcher = { version = "0.16", optional = true }
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
 
-[build-dependencies]
-cbindgen = "0.29"
+# Local-only fork: cbindgen removed (no C header generation).
 
 [dev-dependencies]
 tempfile = "3"
@@ -298,27 +269,3 @@ all = "warn"
 pedantic = "warn"
 cargo = "warn"
 
-[[example]]
-name = "lexicon-convert"
-path = "examples/lexicon_convert.rs"
-required-features = ["sherpaonnx"]
-
-[[example]]
-name = "sherpa-g2p-probe"
-path = "examples/sherpa_g2p_probe.rs"
-required-features = ["sherpaonnx", "sherpa-g2p"]
-
-[[example]]
-name = "sherpa-g2p-bakeoff"
-path = "examples/sherpa_g2p_bakeoff.rs"
-required-features = ["sherpaonnx", "sherpa-g2p"]
-
-[[example]]
-name = "kokoro-ab"
-path = "examples/kokoro_ab.rs"
-required-features = ["sherpaonnx"]
-
-[[example]]
-name = "sherpa-debug"
-path = "examples/sherpa_debug.rs"
-required-features = ["sherpaonnx"]

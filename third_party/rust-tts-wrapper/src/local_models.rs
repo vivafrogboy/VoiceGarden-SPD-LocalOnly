@@ -503,21 +503,9 @@ pub(crate) mod install {
         ) -> Result<Option<u64>, String>;
     }
 
-    /// Production fetcher: ureq with the wrapper User-Agent.
+    /// Production fetcher. Local-only fork: always refuses (no HTTP
+    /// client is compiled in).
     pub(crate) struct UreqFetcher;
-
-    /// A ureq agent that keeps the `Authorization` header across
-    /// SAME-HOST redirects only. Hugging Face answers `/resolve/...`
-    /// with a 307 to `/api/resolve-cache/...` on huggingface.co, where
-    /// a gated file still needs the token; the CDN host needs none, so
-    /// the header must not follow a cross-host redirect (loop-review
-    /// finding: ureq's default drops it on EVERY redirect, so an
-    /// approved token could never authenticate).
-    pub(crate) fn hf_agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .redirect_auth_headers(ureq::RedirectAuthHeaders::SameHost)
-            .build()
-    }
 
     /// A fetcher for gated URLs: the same ureq path plus a bearer token
     /// (Hugging Face gated checkpoints, GH #186). The token never grants
@@ -550,51 +538,19 @@ pub(crate) mod install {
         }
     }
 
+    /// Local-only fork: the HTTP client (ureq) is removed, so every
+    /// download fails here with a clear error instead of reaching the
+    /// network. Model files must be fetched and verified by the user.
     fn get_range_with(
         url: &str,
-        from: u64,
-        token: Option<&str>,
-        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+        _from: u64,
+        _token: Option<&str>,
+        _sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<Option<u64>, String> {
-        // The bearer path must keep the token across Hugging Face's
-        // same-host redirect (see hf_agent); the plain path keeps the
-        // default agent.
-        let agent = if token.is_some() {
-            hf_agent()
-        } else {
-            ureq::agent()
-        };
-        let mut req = agent.get(url).set("User-Agent", HTTP_USER_AGENT);
-        if let Some(token) = token {
-            req = req.set("Authorization", &format!("Bearer {token}"));
-        }
-        if from > 0 {
-            req = req.set("Range", &format!("bytes={from}-"));
-        }
-        let resp = req.call().map_err(|e| format!("{e}"))?;
-        // a Range request the server ignored (200 instead of 206)
-        // invalidates resume — restart from zero
-        let status = resp.status();
-        // 416 = the part file is stale/over-long: same remedy
-        if from > 0 && (status == 200 || status == 416) {
-            return Err("resume-not-supported".into());
-        }
-        if !(200..300).contains(&status) {
-            return Err(format!("HTTP {status}"));
-        }
-        let total = resp
-            .header("Content-Length")
-            .and_then(|v| v.parse::<u64>().ok());
-        let mut reader = resp.into_reader();
-        let mut buf = [0u8; 16 * 1024];
-        loop {
-            let n = reader.read(&mut buf).map_err(|e| format!("{e}"))?;
-            if n == 0 {
-                break;
-            }
-            sink(&buf[..n])?;
-        }
-        Ok(total)
+        Err(format!(
+            "network downloads are disabled in this local-only build ({url}); \
+             download and verify the file yourself"
+        ))
     }
 
     /// Magic bytes for the archive formats the installer extracts

@@ -40,8 +40,9 @@ and are not maintained in this local-only fork.
   speech-dispatcher daemon can exec it; only the planned GTK config app
   is Flatpak-able.
 - **crates.io** — the deliverable is binaries + distro packages, not a
-  library; the git dependency on rust-tts-wrapper is fine for that.
+  library; it also depends on patched copies in `third_party/`
+  (see `third_party/PATCHES.md`), which crates.io would not accept.
 - **Debian/Fedora official repos** — worth doing once the project has a
   track record; the .deb/.rpm here are structured to be diff-friendly
-  toward that (`debian/`-style scripts, no vendored deps beyond the
-  BSD protocol units).
+  toward that, though distros would want the two `third_party/`
+  patches upstreamed or expressed as distro patches first.

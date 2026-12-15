@@ -202,17 +202,17 @@ fn download_prebuilt_libs(
 
             copy_file_atomically(&local_archive_path, &archive_path)?;
         } else {
+            // VoiceGarden-SPD local-only fork: the build script never
+            // downloads. Fetch the archive with scripts/fetch-sherpa-libs.sh
+            // (pinned sha256) and point SHERPA_ONNX_ARCHIVE_DIR at it.
             let url = download_url(&archive_name);
-            eprintln!("Downloading sherpa-onnx libs from {url}");
-
-            let response = ureq::builder()
-                .try_proxy_from_env(true)
-                .build()
-                .get(&url)
-                .call()
-                .map_err(|e| format!("Failed to download sherpa-onnx archive from {url}: {e}"))?;
-            let mut reader = response.into_reader();
-            write_reader_atomically(&mut reader, &archive_path)?;
+            return Err(format!(
+                "sherpa-onnx archive {archive_name} not provided. This vendored \
+                 sherpa-onnx-sys does not download: run \
+                 `export SHERPA_ONNX_ARCHIVE_DIR=\"$(scripts/fetch-sherpa-libs.sh)\"` \
+                 (verifies {url} against a pinned sha256) and build again"
+            )
+            .into());
         }
     }
 
@@ -836,6 +836,7 @@ fn copy_file_atomically(src: &Path, dst: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
+#[allow(dead_code)] // local-only fork: only the removed download path used it
 fn write_reader_atomically(reader: &mut dyn io::Read, dst: &Path) -> Result<(), DynError> {
     let temp_path = temp_path_for(dst);
     if temp_path.exists() {

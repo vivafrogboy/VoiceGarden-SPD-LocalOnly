@@ -8,6 +8,9 @@
 # If you are reading this file be aware that the original Cargo.toml
 # will likely look very different (and much more reasonable).
 # See Cargo.toml.orig for the original contents.
+#
+# VoiceGarden-SPD local-only fork: vendored copy with the ureq build
+# dependency removed (the build script no longer downloads; see PATCHES.md).
 
 [package]
 edition = "2021"
@@ -57,10 +60,6 @@ version = "0.4"
 
 [build-dependencies.tar]
 version = "0.4"
-
-[build-dependencies.ureq]
-version = "2.12"
-features = ["proxy-from-env"]
 
 [build-dependencies.zip]
 version = "9"

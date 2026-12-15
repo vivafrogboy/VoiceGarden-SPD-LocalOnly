@@ -9,6 +9,7 @@ This is a **local-only, hardened fork** of [openassistive/VoiceGarden-SPD](https
 | Cloud engines (Edge, Azure, OpenAI, Google, …) | 20+ built in | **not compiled in** (`rust-tts-wrapper` built without its `cloud` feature) |
 | Cloud voice cache / credentials file | read at startup | **ignored** |
 | `refresh`, `engine add/test/remove` | network commands | **removed** |
+| HTTP client library (`ureq`) | linked in (model installer, build script) | **not in the build**: rust-tts-wrapper and sherpa-onnx-sys are vendored with it removed ([`third_party/PATCHES.md`](third_party/PATCHES.md)) |
 | `model install`, `lexicon install` | `curl \| tar`, no checksum, lexicons from "latest" | **no network**: print download commands; `model install --archive` verifies the registry sha256 before extracting; lexicons pinned to a release tag |
 | Network access at runtime | not restricted | **blocked by the kernel**: a seccomp filter makes every non-`AF_UNIX` socket (and io_uring) fail, for the module, the CLI and anything they run; the process refuses to start without it |
 | Filesystem access | unrestricted | **Landlock**: the module can write only inside its model directories (where a generated `lexicon.txt` lands) and `/dev/null`; TCP and abstract Unix sockets are denied too (kernels with Landlock ABI 4/6+; best effort on older kernels) |
@@ -207,7 +208,7 @@ See [`config/voicegarden-spd.conf`](config/voicegarden-spd.conf): `ModelsDir`, `
 
 ## Licences
 
-**Code.** MIT (see [LICENSE](LICENSE)). The speech-dispatcher module-protocol translation units are vendored under `vendor/` under their upstream licences (see [`vendor/LICENSE.md`](crates/voicegarden-spd/vendor/LICENSE.md)).
+**Code.** MIT (see [LICENSE](LICENSE)). The speech-dispatcher module-protocol translation units are vendored under `vendor/` under their upstream licences (see [`vendor/LICENSE.md`](crates/voicegarden-spd/vendor/LICENSE.md)). Patched copies of rust-tts-wrapper (MIT) and sherpa-onnx-sys (Apache-2.0) are in `third_party/` with their own licence files (changes listed in [`third_party/PATCHES.md`](third_party/PATCHES.md)).
 
 **Sherpa-onnx models.** Model licences vary per model and are tracked in the [sherpa-onnx-tts-models](https://github.com/AACTools/sherpa-onnx-tts-models) registry (`license` / `license_url` on every entry; surfaced through rust-tts-wrapper's `SherpaModelInfo`). Common families: Piper voices are mostly MIT/Apache-2.0 (per-voice training datasets may carry additional terms), Kokoro is Apache-2.0, MMS models are CC-BY-NC 4.0 (**non-commercial**), Matcha examples are mostly MIT. Users are responsible for checking a model's licence before use — `voicegarden-spd voices` output and the model registry are the source of truth.
 
@@ -256,7 +257,6 @@ git tag v0.2.1 && git push --tags
 
 ## Roadmap
 
-- Remove the remaining (unused) `ureq` HTTP client that rust-tts-wrapper's `sherpaonnx` feature links for its own model installer — unreachable from this fork's code, and blocked by seccomp regardless
 - Real-hardware aarch64 verification (Raspberry Pi)
 - Debian/Fedora official-repo packaging once there's a track record
 - Opt-in punctuation/spelling mode localisation tables

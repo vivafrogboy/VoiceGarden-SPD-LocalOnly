@@ -12,20 +12,9 @@ fn main() {
          Current target OS: {target_os:?}. Remove --features sapi for this target."
     );
 
-    let crate_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-    let config = cbindgen::Config::from_file("cbindgen.toml").unwrap_or_default();
-    match cbindgen::Builder::new()
-        .with_crate(&crate_dir)
-        .with_config(config)
-        .generate()
-    {
-        Ok(bindings) => {
-            bindings.write_to_file("include/tts_wrapper.h");
-        }
-        Err(e) => {
-            eprintln!("cbindgen warning: {e}");
-        }
-    }
+    // Local-only fork: the cbindgen step that wrote include/tts_wrapper.h
+    // (the C ABI header) is removed; this vendored copy builds only the
+    // Rust library.
 
     // qwen3-local: link the user-built qwen3-tts.cpp shared library.
     // Nothing is vendored (the project + GGML are large); the feature is
