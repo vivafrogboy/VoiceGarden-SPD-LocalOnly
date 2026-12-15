@@ -46,3 +46,10 @@ and are not maintained in this local-only fork.
   track record; the .deb/.rpm here are structured to be diff-friendly
   toward that, though distros would want the two `third_party/`
   patches upstreamed or expressed as distro patches first.
+
+## Licence notices
+
+Every package and tarball ships `LICENSE` and
+`packaging/licenses/THIRD_PARTY_LICENSES.txt`. Regenerate the notices file
+with `scripts/gen-third-party-licenses.sh` (needs `cargo-about`) whenever
+`Cargo.lock` or the pinned sherpa-onnx version changes, and commit it.

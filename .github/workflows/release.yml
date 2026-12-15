@@ -80,7 +80,8 @@ jobs:
           cp target/release/sd_voicegarden-spd \
              target/release/voicegarden-spd \
              "dist/$DIR/"
-          cp config/voicegarden-spd.conf README.md LICENSE "dist/$DIR/"
+          cp config/voicegarden-spd.conf README.md LICENSE \
+             packaging/licenses/THIRD_PARTY_LICENSES.txt "dist/$DIR/"
           chmod +x "dist/$DIR/sd_voicegarden-spd" "dist/$DIR/voicegarden-spd"
           tar -C dist -czf "dist/${DIR}.tar.gz" "$DIR"
           # staging dir for the packaging step

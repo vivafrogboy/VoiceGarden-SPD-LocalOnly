@@ -2,21 +2,17 @@
 
 > A [speech-dispatcher](https://freebsoft.org/speechd) output module that connects **local sherpa-onnx voices** (Kokoro, Piper, Matcha, MMS, VITS) to every Linux application that speaks SSIP — Orca, Firefox, Okular, Foliate, Qt apps, Chromium, and anything using `libspeechd` or `spd-say`.
 
-This is a **local-only, hardened fork** of [openassistive/VoiceGarden-SPD](https://github.com/openassistive/VoiceGarden-SPD) (formerly AACTools/VoiceGarden-SPD) by will wade. Speech never leaves the machine:
+> **Personal fork, built with AI.** This fork was written with Claude (an AI assistant) for one person's use. It has been tested on Fedora 45 only. There is no support, and no guarantee that it is secure or correct (see the MIT [LICENSE](LICENSE)). For support, use the original project.
 
-| | Upstream | This fork |
-|---|---|---|
-| Cloud engines (Edge, Azure, OpenAI, Google, …) | 20+ built in | **not compiled in** (`rust-tts-wrapper` built without its `cloud` feature) |
-| Cloud voice cache / credentials file | read at startup | **ignored** |
-| `refresh`, `engine add/test/remove` | network commands | **removed** |
-| HTTP client library (`ureq`) | linked in (model installer, build script) | **not in the build**: rust-tts-wrapper and sherpa-onnx-sys are vendored with it removed ([`third_party/PATCHES.md`](third_party/PATCHES.md)) |
-| `model install`, `lexicon install` | `curl \| tar`, no checksum, lexicons from "latest" | **no network**: print download commands; `model install --archive` verifies the registry sha256 before extracting; lexicons pinned to a release tag |
-| Network access at runtime | not restricted | **blocked by the kernel**: a seccomp filter makes every non-`AF_UNIX` socket (and io_uring) fail, for the module, the CLI and anything they run; the process refuses to start without it |
-| Filesystem access | unrestricted | **Landlock**: the module can write only inside its model directories (where a generated `lexicon.txt` lands) and `/dev/null`; TCP and abstract Unix sockets are denied too (kernels with Landlock ABI 4/6+; best effort on older kernels) |
-| Spoken text in debug logs | first 160 chars logged at speechd `LogLevel` ≥ 4 | **only the length** is logged |
-| `curl \| sh` installer | recommended | **removed** |
-| Package install scriptlets | postinst/prerm edit `/etc/speech-dispatcher/speechd.conf` as root | **none**: the package only drops files |
-| Release supply chain | unpinned actions, unchecked downloads | actions pinned to commit SHAs, `cargo build --locked`, sherpa-onnx/ONNX Runtime libs and nfpm checked against pinned sha256, `SHA256SUMS` + signed build provenance per release |
+This is a local-only fork of [openassistive/VoiceGarden-SPD](https://github.com/openassistive/VoiceGarden-SPD) by will wade. Speech never leaves the machine:
+
+- Only local sherpa-onnx voices are built in; there are no online voice services.
+- **Network access is blocked by the kernel**: a seccomp filter makes every non-`AF_UNIX` socket (and io_uring) fail for the module and the CLI; the process refuses to start without it.
+- **Landlock** limits the module to writing inside its model directories (where a generated `lexicon.txt` lands) and `/dev/null`, and denies TCP and abstract Unix sockets (kernels with Landlock ABI 4/6+; best effort on older kernels).
+- The program contains no HTTP client. `model install` and `lexicon install` print download commands with pinned sha256 checksums; `model install --archive` installs only a file whose checksum matches.
+- Debug logs record only the length of spoken text, never the text.
+- The packages run no install scripts.
+- Releases are built by GitHub Actions pinned to commit SHAs, with `cargo build --locked`, checksum-verified native libraries, `SHA256SUMS` and a signed build-provenance attestation.
 
 Check it yourself on a running system:
 
@@ -40,7 +36,7 @@ voicegarden-spd doctor                                     # [ok] network sandbo
 
 **Requires speech-dispatcher 0.12+** (Debian 13+, Ubuntu 25.04+, Fedora 41+, Arch, openSUSE Tumbleweed). On older releases the module loads but speech cannot play — `voicegarden-spd doctor` explains if you hit this.
 
-There is deliberately no `curl | sh` installer. Use a release package you have checked, or build from source.
+Use a release package you have checked, or build from source.
 
 ### Release packages
 
@@ -59,7 +55,7 @@ The packages install the module into speech-dispatcher's system module directory
 AddModule "voicegarden-spd" "sd_voicegarden-spd" "voicegarden-spd.conf"
 ```
 
-Then restart speech-dispatcher (`systemctl --user restart speech-dispatcher.service`, or log out and back in) and run `voicegarden-spd doctor`.
+Fedora's `speechd.conf` has such a line (`AddModule "espeak-ng" ...`), so on Fedora add ours below it. Then restart speech-dispatcher (`pkill -u "$USER" speech-dispatch`; it starts again when an app next speaks) and run `spd-say -O` to check that `voicegarden-spd` is listed.
 
 ### User-local (no root)
 
@@ -98,9 +94,19 @@ voicegarden-spd model install kokoro-en-v0_19
 `--archive` installs only when the file's sha256 matches the registry. English Kokoro v0.19 and Piper models also need the `eng-US` lexicon bundle; `voicegarden-spd lexicon install` prints the pinned, checksummed download for it. Then:
 
 ```bash
-systemctl --user restart speech-dispatcher.service
+pkill -u "$USER" speech-dispatch
 spd-say -o voicegarden-spd -y 'kokoro-en-v0_19#0' "Hello from a local voice"
 ```
+
+## Using it in Firefox
+
+Firefox lists only the voices of speech-dispatcher's **default** module, and only when it starts. Make VoiceGarden the default in `/etc/speech-dispatcher/speechd.conf` (Fedora ships the line commented out):
+
+```
+DefaultModule voicegarden-spd
+```
+
+Restart speech-dispatcher, then quit and reopen Firefox. In Reader View (Ctrl+Alt+R), click the headphones button and pick a voice; each Kokoro voice shows with its name, e.g. "English (en-US-x-bella)".
 
 ## Management CLI
 
@@ -154,7 +160,7 @@ voicegarden-spd voice info 'kokoro-en-v0_19#0'        # full detail
 voicegarden-spd voice test 'kokoro-en-v0_19#0' "Hello"  # hear it (no speechd)
 ```
 
-Filters: `--lang` (base `en` matches `en-US`), `--gender`, `--quality`, `--multilingual`, plus free-text terms. Quality/gender/multilingual come from the sherpa registry. (`--source cloud` still parses but matches nothing in this build.)
+Filters: `--lang` (base `en` matches `en-US`), `--gender`, `--quality`, `--multilingual`, plus free-text terms. Quality/gender/multilingual come from the sherpa registry.
 
 ### Model registry
 
@@ -204,13 +210,13 @@ The speech-dispatcher module-protocol sources (`module_process.c`, `module_readl
 
 ## Configuration
 
-See [`config/voicegarden-spd.conf`](config/voicegarden-spd.conf): `ModelsDir`, `DefaultVoice`, `ChunkMs`, `NumThreads`, `SoundIconFolder`. Upstream's `CredentialsFile` and `VoiceCacheFile` are accepted but ignored.
+See [`config/voicegarden-spd.conf`](config/voicegarden-spd.conf): `ModelsDir`, `DefaultVoice`, `ChunkMs`, `NumThreads`, `SoundIconFolder`.
 
 ## Licences
 
-**Code.** MIT (see [LICENSE](LICENSE)). The speech-dispatcher module-protocol translation units are vendored under `vendor/` under their upstream licences (see [`vendor/LICENSE.md`](crates/voicegarden-spd/vendor/LICENSE.md)). Patched copies of rust-tts-wrapper (MIT) and sherpa-onnx-sys (Apache-2.0) are in `third_party/` with their own licence files (changes listed in [`third_party/PATCHES.md`](third_party/PATCHES.md)).
+**Code.** MIT (see [LICENSE](LICENSE)). The speech-dispatcher module-protocol translation units are vendored under `vendor/` under their upstream licences (see [`vendor/LICENSE.md`](crates/voicegarden-spd/vendor/LICENSE.md)). Patched copies of rust-tts-wrapper (MIT) and sherpa-onnx-sys (Apache-2.0) are in `third_party/` with their own licence files (changes listed in [`third_party/PATCHES.md`](third_party/PATCHES.md)). The binaries also contain sherpa-onnx, ONNX Runtime and other libraries; their licence notices, and those of every Rust crate compiled in, are in [`packaging/licenses/THIRD_PARTY_LICENSES.txt`](packaging/licenses/THIRD_PARTY_LICENSES.txt), which every package and tarball ships (`/usr/share/licenses/voicegarden-spd/` in the RPM, `/usr/share/doc/voicegarden-spd/` in the .deb).
 
-**Sherpa-onnx models.** Model licences vary per model and are tracked in the [sherpa-onnx-tts-models](https://github.com/AACTools/sherpa-onnx-tts-models) registry (`license` / `license_url` on every entry; surfaced through rust-tts-wrapper's `SherpaModelInfo`). Common families: Piper voices are mostly MIT/Apache-2.0 (per-voice training datasets may carry additional terms), Kokoro is Apache-2.0, MMS models are CC-BY-NC 4.0 (**non-commercial**), Matcha examples are mostly MIT. Users are responsible for checking a model's licence before use — `voicegarden-spd voices` output and the model registry are the source of truth.
+**Sherpa-onnx models.** Model licences vary per model and are tracked in the [sherpa-onnx-tts-models](https://github.com/AACTools/sherpa-onnx-tts-models) registry (`license` / `license_url` on every entry; surfaced through rust-tts-wrapper's `SherpaModelInfo`). Common families: Piper voices are mostly MIT/Apache-2.0 (per-voice training datasets may carry additional terms), Kokoro is Apache-2.0, MMS models are CC-BY-NC 4.0 (**non-commercial**), Matcha examples are mostly MIT. Users are responsible for checking a model's licence before use — `voicegarden-spd model find` output and the model registry are the source of truth.
 
 ## Performance
 
@@ -248,18 +254,7 @@ CI (`.github/workflows/ci.yml`): rustfmt + clippy + tests, plus a **real-speechd
 
 Tags drive releases (`.github/workflows/release.yml`): the tag must match the workspace version in `Cargo.toml`; each release publishes, for x86_64 and aarch64, a tarball + `.deb` + `.rpm`, plus `SHA256SUMS` and a signed build-provenance attestation. A package smoke job installs the freshly built `.deb` on a clean runner and synthesises through a real speech-dispatcher before anything publishes. See [`docs/PUBLISHING.md`](docs/PUBLISHING.md) for the release process and the pinned build inputs.
 
-```bash
-# release process
-$EDITOR Cargo.toml              # bump [workspace.package] version
-git commit -am "chore: release v0.2.1"
-git tag v0.2.1 && git push --tags
-```
-
-## Roadmap
-
-- Real-hardware aarch64 verification (Raspberry Pi)
-- Debian/Fedora official-repo packaging once there's a track record
-- Opt-in punctuation/spelling mode localisation tables
+To release: bump `[workspace.package] version` in `Cargo.toml`, push it to `main`, then publish a GitHub release whose new tag is `v` plus that version (for example `v0.5.3`) on `main`.
 
 ## Known limitations
 

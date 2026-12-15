@@ -28,6 +28,11 @@ CONF="$BIN_DIR/voicegarden-spd.conf"
 # nfpm rejects paths containing "..": hand it absolute paths.
 BIN_DIR="$(cd "$BIN_DIR" && pwd)"
 CONF="$(cd "$(dirname "$CONF")" && pwd)/$(basename "$CONF")"
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+LICENSE_FILE="$REPO_DIR/LICENSE"
+NOTICES_FILE="$REPO_DIR/packaging/licenses/THIRD_PARTY_LICENSES.txt"
+[ -f "$LICENSE_FILE" ] && [ -f "$NOTICES_FILE" ] \
+    || { echo "LICENSE or THIRD_PARTY_LICENSES.txt missing" >&2; exit 1; }
 
 mkdir -p "$OUT_DIR"
 
@@ -89,14 +94,23 @@ make_yaml() {
         echo "    dst: $modules_dir/sd_voicegarden-spd"
         echo "  - src: $BIN_DIR/voicegarden-spd"
         echo "    dst: /usr/bin/voicegarden-spd"
-        # bundled GCC-13 libstdc++ (ort's onnxruntime needs it; rpath
-        # $ORIGIN/../lib resolves for the module; the CLI lives in
-        # /usr/bin so its ../lib is /usr/lib — put a copy there under
-        # a private name and rely on the same rpath)
-
         echo "  - src: $CONF"
         echo "    dst: /etc/speech-dispatcher/modules/voicegarden-spd.conf"
         echo "    type: config|noreplace"
+        # Licence notices: our MIT licence plus every statically linked
+        # third-party component (packaging/licenses/THIRD_PARTY_LICENSES.txt).
+        # (nfpm's "license" type marks %license in the rpm; the deb
+        # packager skips that type, so the deb gets plain files.)
+        if [ "$kind" = deb ]; then
+            lic_dir="/usr/share/doc/voicegarden-spd"; lic_type=""
+        else
+            lic_dir="/usr/share/licenses/voicegarden-spd"; lic_type="license"
+        fi
+        for f in "$LICENSE_FILE" "$NOTICES_FILE"; do
+            echo "  - src: $f"
+            echo "    dst: $lic_dir/$(basename "$f")"
+            if [ -n "$lic_type" ]; then echo "    type: $lic_type"; fi
+        done
     } > "$file"
 }
 
