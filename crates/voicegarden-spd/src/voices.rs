@@ -342,7 +342,9 @@ pub fn local_voices(models_dirs: &[std::path::PathBuf], num_threads: i32) -> Vec
                     list_language,
                     variant: String::new(),
                     engine_id: "sherpaonnx".into(),
-                    engine_voice_id: id.clone(),
+                    // The engine parses this as the speaker number. Anything
+                    // else (such as the model id) silently means speaker 0.
+                    engine_voice_id: sid.to_string(),
                     credentials: creds,
                     fallback: None,
                     // the model's own config wins — the registry's rate
@@ -398,14 +400,26 @@ mod tests {
             assert!(v.credentials.contains("\"modelPath\""));
             assert!(v.credentials.contains("\"modelId\""));
             assert!(v.credentials.contains("\"numThreads\""));
-            // the voice id doubles as the engine's model id
-            let id_only = v.spd_name.split('#').next().unwrap_or_default();
-            assert_eq!(v.engine_voice_id, id_only);
+            // the engine gets the speaker number, not the model id
+            let sid = v.spd_name.split('#').nth(1).unwrap_or_default();
+            assert_eq!(v.engine_voice_id, sid);
         }
         // plain names, no engine prefix
         assert!(voices
             .iter()
             .any(|v| v.spd_name == "piper-en_US-lessac-high#0"));
+    }
+
+    #[test]
+    fn each_speaker_reaches_the_engine_under_its_own_number() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("kokoro-en-v0_19")).unwrap();
+        let ids: Vec<String> = local_voices(&[dir.path().to_path_buf()], 2)
+            .into_iter()
+            .map(|v| v.engine_voice_id)
+            .collect();
+        let want: Vec<String> = (0..11).map(|n| n.to_string()).collect();
+        assert_eq!(ids, want);
     }
 
     #[test]

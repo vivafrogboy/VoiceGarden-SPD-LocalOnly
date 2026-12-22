@@ -17,7 +17,7 @@ rust-tts-wrapper = { path = "third_party/rust-tts-wrapper", default-features = f
 sherpa-onnx-models = "1.5"
 
 [workspace.package]
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/vivafrogboy/VoiceGarden-SPD-LocalOnly"

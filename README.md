@@ -254,7 +254,7 @@ CI (`.github/workflows/ci.yml`): rustfmt + clippy + tests, plus a **real-speechd
 
 Tags drive releases (`.github/workflows/release.yml`): the tag must match the workspace version in `Cargo.toml`; each release publishes, for x86_64 and aarch64, a tarball + `.deb` + `.rpm`, plus `SHA256SUMS` and a signed build-provenance attestation. A package smoke job installs the freshly built `.deb` on a clean runner and synthesises through a real speech-dispatcher before anything publishes. See [`docs/PUBLISHING.md`](docs/PUBLISHING.md) for the release process and the pinned build inputs.
 
-To release: bump `[workspace.package] version` in `Cargo.toml`, push it to `main`, then publish a GitHub release whose new tag is `v` plus that version (for example `v0.5.3`) on `main`.
+To release: bump `[workspace.package] version` in `Cargo.toml`, push it to `main`, then publish a GitHub release whose new tag is `v` plus that version (for example `v0.5.4`) on `main`.
 
 ## Known limitations
 
